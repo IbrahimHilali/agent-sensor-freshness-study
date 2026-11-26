@@ -23,3 +23,7 @@ Added a SQLite transactional last-observed-time high-water mark to the Rust QUIC
 ## Tombstone retention refinement
 
 Security review identified expired command-ID reuse following SQLite expiry cleanup. Rust QUIC now retains all accepted command IDs as tombstones, including across restarts, with fail-closed capacity exhaustion. Unit tests cover expiry/restart reuse denial and independent SQLite connections. Operational concern: ledger eventually fills; a safe epoch/retention scheme needs formal design. Cargo and remote CI results are not verified, so the acceptance gate is still open.
+
+## Parallel engineering tracks
+
+In addition to Rust QUIC acceptance work, Python MSP observation stream validation (monotonic sequence, gaps, timestamp regression, payload bound) and Python MRP simulated command lifecycle (pending/accepted/running/terminal transitions, deadlines, cancellation) were committed with tests. Eight sensor-stream tests passed in a locally reconstructed dependency harness; MRP and full repository CI have not been executed. Integration and hardware safety remain future milestones.
