@@ -1,17 +1,25 @@
-# Model Sensor Protocol (MSP): Research Repository
+# Model Sensor Protocol (MSP) — Research Repository
 
-**Status:** research proposal, not a validated performance claim. **Date:** 2026-11-26.
+**Status:** research proposal and implementation-aligned architecture plan, **not** a validated performance or security claim. Updated 2026-11-26.
 
-MSP is a proposed independent, binary-capable, event-driven interface between AI systems and heterogeneous physical sensors. MRP is a proposed optional robotics profile, not a replacement for ROS 2.
+## Ecosystem
+- **MPCC:** Rust-first minimal native binary communication core.
+- **MSP:** sensor observations, timestamps, quality and bounded subscriptions.
+- **MRP:** high-level robotics actions with independent physical safety controls.
+- **Remote transport candidate:** authenticated QUIC/TLS 1.3; **local:** Unix domain sockets, optional carefully controlled shared memory.
+- **Performance:** safe Rust baseline; SIMD intrinsics or selective assembly only when benchmarks justify it.
+- **MCP:** outside the ecosystem; may be included only as a research comparator. ROS 2 adapter is optional.
 
-## Contents
-- `paper/MSP_research_paper.md`: research manuscript, hypothesis, related work, architecture, threats, evaluation.
-- `spec/MSP_v0_1_draft.md`: non-normative wire protocol proposal.
-- `experiments/benchmark_plan.md`: reproducible evaluation plan.
-- `docs/roadmap.md`: gated development roadmap.
+## Read first
+- [Architecture decision](docs/architecture-decision-2026-11-26.md)
+- [Implementation-alignment specification](spec/IMPLEMENTATION_ALIGNMENT.md)
+- [Revised roadmap](docs/roadmap.md)
+- [Native performance/security evaluation](experiments/native-optimization-plan.md)
+- [Research paper](paper/MSP_research_paper.md)
+- [Original exploratory MSP1 sketch](spec/MSP_v0_1_draft.md) — **not the implemented MPCC wire format**
+- [General benchmark plan](experiments/benchmark_plan.md)
+
+**Implementation source:** https://github.com/IbrahimHilali/physical-protocols
 
 ## Research integrity
-No experimental measurements have yet been collected. The proposal does not claim superiority over MCP, ROS 2, DDS, Zenoh, or MQTT. The baselines must be configured fairly for equivalent semantics and payloads.
-
-## License
-No license selected yet. Choose one explicitly before publishing for reuse.
+No comparative measurements or secure hardware operation have been validated. Do not claim superiority over ROS 2/DDS, Zenoh, MQTT or MCP without fair reproducible benchmarks. No license has been selected.
