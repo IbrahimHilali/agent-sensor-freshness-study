@@ -31,3 +31,17 @@ In addition to Rust QUIC acceptance work, Python MSP observation stream validati
 ## Authenticated transport integration checkpoint
 
 The Python loopback mTLS/TCP simulation server now optionally records MRP ACCEPTED lifecycle state after certificate-bound durable replay admission. A new end-to-end test covers acceptance and duplicate denial. The state mapping is in-memory only and is not a Rust QUIC integration. Eight MSP sensor-stream tests passed locally against reconstructed dependencies. Full Python repository CI and Rust Cargo/Clippy CI remain unverified because this environment cannot obtain the full GitHub checkout or Rust toolchain.
+
+## Local verification and lifecycle completion checkpoint (2026-11-26)
+
+Hosted GitHub Actions never executed: every job is refused by an account billing/spending-limit block. The full implementation repository was therefore verified locally with `scripts/release-check.sh` (Python 3.13, Rust 1.97, OpenSSL 3): 113 Python tests, 60 Rust tests, Clippy on both crates, release builds, lockfile drift and three repeated network runs all passed.
+
+Implemented in [physical-protocols PR #1](https://github.com/IbrahimHilali/physical-protocols/pull/1):
+- Durable MRP lifecycle (submit, status, cancel) over Python mTLS and Rust QUIC, sharing one SQLite format. Restart recovery keeps accepted commands, fails running ones (outcome unknown) and expires overdue ones.
+- MSP observations over QUIC with durable per-certificate sequence and timestamp high-water marks shared with Python.
+- Live certificate revocation for commands and observations.
+- Cross-language conformance fixtures, a shared-ledger differential suite and seeded mutation fuzzing (about 600 000 extra inputs agreed).
+
+Bugs found by running the code: a QUIC restart test broken by the five-minute deadline bound, Clippy failures, expired-ID reuse in the Python ledger, a lost final reply at the QUIC request bound, and several parser divergences between Python and Rust.
+
+Still open: independent security review, hardware safety supervision, key rotation and CRL/OCSP, backup and power-loss fault injection, coverage-guided fuzzing, benchmarks, Unix sockets and ROS 2. No hardware use is permitted.

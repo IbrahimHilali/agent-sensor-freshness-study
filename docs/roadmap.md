@@ -5,12 +5,12 @@
 | Milestone | Deliverable / exit gate | Status |
 |---|---|---|
 | R0 | Architecture, related-work novelty analysis and baseline matrix | Draft; ADR-R002 added |
-| R1 | Implementation-aligned experimental MPCC wire spec, golden vectors, version policy | Partial; experimental header documented, no interoperability gate |
-| R2 | Safe Rust codec and Python reference; differential tests, fuzzing, CI | Partial; code exists in implementation repo; Rust CI result unverified |
-| R3 | Authenticated QUIC/TLS 1.3, identity and capability policy; Unix-socket local path | Not implemented |
-| R4 | MSP schema/time/quality semantics, bounded queues and loss accounting | Partial latest-value prototype only |
-| R5 | MRP command lifecycle, authorization, idempotency, deadlines, independent safety | Simulated action prototype only |
-| R6 | Threat model, resource/fault injection, security regression suite | Not started |
+| R1 | Implementation-aligned experimental MPCC wire spec, golden vectors, version policy | Partial; golden vectors and MRP envelope conformance fixtures pass in both languages; version policy open |
+| R2 | Safe Rust codec and Python reference; differential tests, fuzzing, CI | Verified locally: differential tests and seeded mutation fuzzing agree; hosted CI blocked by account billing |
+| R3 | Authenticated QUIC/TLS 1.3, identity and capability policy; Unix-socket local path | Loopback QUIC/TLS 1.3 with mTLS, certificate-bound grants and live revocation verified locally; Unix sockets and key rotation open |
+| R4 | MSP schema/time/quality semantics, bounded queues and loss accounting | Partial: strict schema, gap accounting and durable sequence/timestamp high-water over mTLS and QUIC; quality and flow control open |
+| R5 | MRP command lifecycle, authorization, idempotency, deadlines, independent safety | Durable simulated lifecycle (submit/status/cancel, restart recovery) over mTLS and QUIC verified locally; independent safety open |
+| R6 | Threat model, resource/fault injection, security regression suite | Partial: negative TLS/QUIC suite, corruption and rollback tests, differential fuzzing; fault injection and coverage-guided fuzzing open |
 | R7 | Fair ROS 2/DDS, Zenoh, MQTT and relevant MCP research baselines | Plan only; no measured results |
 | R8 | Rust vs intrinsics vs assembly performance decision on x86-64/ARM64 | Plan only; no measured results |
 | R9 | Optional ROS 2 adapter and hardware-in-loop validation | Not started |
