@@ -3,3 +3,7 @@
 The implementation repository now includes a Rust `mpcc-quic` crate using Quinn/rustls with mutual certificate verification, ALPN, SHA-256 certificate-bound capabilities, bounded MPCC frames, loopback-only experimental listener, disabled 0-RTT, and simulated-only action handler. See [implementation specification](https://github.com/IbrahimHilali/physical-protocols/blob/main/docs/security/rust-quic-experimental.md).
 
 **Status: source committed; compilation and handshake not verified.** CI build/test/clippy job configured but outcome not observed. The Python TLS/TCP replay ledger is not integrated into QUIC. Before R3 acceptance, require passing compile and real QUIC mutual-auth tests, wrong CA/hostname and unauthorized capability negatives, stream/resource stress tests, key lifecycle, durable replay-safe command envelopes, and safety isolation. No physical control readiness claimed.
+
+## Subsequent acceptance-test implementation
+
+Added Rust integration tests with disposable OpenSSL certificates for valid authenticated MPCC action, authorized-CA but denied capability, wrong DNS hostname, untrusted server CA and untrusted client CA. GitHub Actions invokes the test suite with uncaptured output. No Rust compiler is available locally and outbound Rust toolchain downloads fail, so compilation and CI success remain unverified. Do not advance R3 to accepted until passing logs are observed.
