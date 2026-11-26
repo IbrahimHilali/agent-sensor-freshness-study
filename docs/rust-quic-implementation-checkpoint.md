@@ -27,3 +27,7 @@ Security review identified expired command-ID reuse following SQLite expiry clea
 ## Parallel engineering tracks
 
 In addition to Rust QUIC acceptance work, Python MSP observation stream validation (monotonic sequence, gaps, timestamp regression, payload bound) and Python MRP simulated command lifecycle (pending/accepted/running/terminal transitions, deadlines, cancellation) were committed with tests. Eight sensor-stream tests passed in a locally reconstructed dependency harness; MRP and full repository CI have not been executed. Integration and hardware safety remain future milestones.
+
+## Authenticated transport integration checkpoint
+
+The Python loopback mTLS/TCP simulation server now optionally records MRP ACCEPTED lifecycle state after certificate-bound durable replay admission. A new end-to-end test covers acceptance and duplicate denial. The state mapping is in-memory only and is not a Rust QUIC integration. Eight MSP sensor-stream tests passed locally against reconstructed dependencies. Full Python repository CI and Rust Cargo/Clippy CI remain unverified because this environment cannot obtain the full GitHub checkout or Rust toolchain.
