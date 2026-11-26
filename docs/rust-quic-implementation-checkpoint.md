@@ -15,3 +15,7 @@ A test-function shadowing error was identified and fixed before CI verification.
 ## R5 durable replay integration checkpoint
 
 Rust QUIC now has an optional replay-protected simulated action handler, backed by a transactional bounded SQLite ledger keyed by authenticated certificate fingerprint and command ID. Source tests cover duplicate claims, capacity, expiry, concurrency, QUIC reconnects and reopening the server and database. The legacy simulated handler is not replay protected. **The Rust source and tests have not been compiled or run in this session.** R5 acceptance requires observed passing CI, crash/restart fault injection, clock rollback handling, and a reviewed command state machine; no hardware use is permitted.
+
+## Clock rollback defense checkpoint
+
+Added a SQLite transactional last-observed-time high-water mark to the Rust QUIC replay ledger. Backward clock jumps deny claims across server restarts; unit tests added. Limitations: local wall clock and SQLite file remain host-controlled, expired IDs can be reused after cleanup, and all Rust tests still require observed compilation/CI results. R5 remains open.
