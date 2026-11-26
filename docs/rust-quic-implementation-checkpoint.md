@@ -7,3 +7,7 @@ The implementation repository now includes a Rust `mpcc-quic` crate using Quinn/
 ## Subsequent acceptance-test implementation
 
 Added Rust integration tests with disposable OpenSSL certificates for valid authenticated MPCC action, authorized-CA but denied capability, wrong DNS hostname, untrusted server CA and untrusted client CA. GitHub Actions invokes the test suite with uncaptured output. No Rust compiler is available locally and outbound Rust toolchain downloads fail, so compilation and CI success remain unverified. Do not advance R3 to accepted until passing logs are observed.
+
+## Static review refinement
+
+A test-function shadowing error was identified and fixed before CI verification. Additional negative tests cover caller-supplied identity and exact action/target escalation. The tests remain uncompiled/unexecuted locally because Cargo is unavailable; R3 acceptance remains blocked on observed passing CI logs. Rust QUIC replay durability remains unimplemented.
