@@ -19,3 +19,7 @@ Rust QUIC now has an optional replay-protected simulated action handler, backed 
 ## Clock rollback defense checkpoint
 
 Added a SQLite transactional last-observed-time high-water mark to the Rust QUIC replay ledger. Backward clock jumps deny claims across server restarts; unit tests added. Limitations: local wall clock and SQLite file remain host-controlled, expired IDs can be reused after cleanup, and all Rust tests still require observed compilation/CI results. R5 remains open.
+
+## Tombstone retention refinement
+
+Security review identified expired command-ID reuse following SQLite expiry cleanup. Rust QUIC now retains all accepted command IDs as tombstones, including across restarts, with fail-closed capacity exhaustion. Unit tests cover expiry/restart reuse denial and independent SQLite connections. Operational concern: ledger eventually fills; a safe epoch/retention scheme needs formal design. Cargo and remote CI results are not verified, so the acceptance gate is still open.
