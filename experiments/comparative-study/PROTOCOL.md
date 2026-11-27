@@ -88,3 +88,34 @@ All of the following were made on 2026-11-27 **before any measured run**. Only p
 4. **C3 rejects an invalid frame without closing the connection**, as C2 does. (The production MPCC servers close the session on any reject; that behaviour would penalise C3 for a policy choice, not a transport property.)
 5. **Harness fix found in pilot runs:** the publisher's pacing loop busy-waited without releasing the Python GIL, which starved paho-mqtt's network thread at 5,000/s (2% delivery). The pacer now yields with `sleep(0)`; this applies to every configuration.
 6. **ROS 2 discovery** limited to localhost (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`) with a random domain ID per run; the publisher waits for the subscription to match plus 1 s before sending, so the DDS first-sample loss documented earlier does not count against ROS 2.
+
+---
+
+# Phase 2 (pre-registered 2026-11-27, before any phase-2 measurement)
+
+Phase 1 found that MSP semantics stop injected faults on every stack and that the wire-protocol question was unresolved (see RESULTS.md). Phase 2 re-tests Q2 under three conditions that phase 1 left out, and measures Q3 (security cost). Workload, fault injection, metrics, deadline and statistics are unchanged from phase 1. MCP is not included: its stdio transport has no network path to secure, fan out or degrade.
+
+## Conditions and configurations
+
+All configurations carry MSP semantics (C2) or are MPCC (C3). Rates: **1,000 and 5,000/s** (phase 1 showed no differences at 100/s that matter here). **5 runs** per cell, interleaved in seeded random order.
+
+| Condition | Configurations | What changes |
+|---|---|---|
+| `plain` (baseline, re-measured in the same session) | C2-MQTT, C2-Zenoh, C2-ROS2, C3-MPCC | as phase 1 |
+| `tls` | C2-MQTT, C2-Zenoh, C2-ROS2, C3-MPCC | MQTT over TLS 1.3 with client certificates (Mosquitto `require_certificate`); Zenoh `tls/` endpoints with mTLS and name verification; ROS 2 with SROS2 (DDS-Security authentication, encryption and access control, strategy Enforce); MPCC over TLS 1.3 with client certificates. One CA, P-256 keys. |
+| `fanout3` | C2-MQTT, C2-Zenoh, C2-ROS2, C3-MPCC | three subscriber processes. MQTT and ROS 2 fan out natively; Zenoh publisher connects to all three peers; MPCC publisher opens one connection per subscriber and writes each frame to each in turn (MPCC has no broker). |
+| `loss1` | C2-MQTT, C2-Zenoh, C2-ROS2, C3-MPCC | 1% random drop of every loopback packet in both directions on the experiment's ports (iptables `statistic` match: TCP ports 7700–8999, UDP ports 7400–33000 for DDS). `tc netem` is not available in this kernel, so no added delay. |
+
+## Per-cell values
+For `fanout3`, a run's value is the **worst subscriber** (lowest useful fraction, highest p99), because an agent behind the slowest subscriber sees that service.
+
+## Decision rules
+- **Q2 per condition:** C3 beats the C2s if, at **both** rates, it beats **every C2 whose useful fraction is within 0.001 of the best C2** by (useful fraction ≥ that C2's + 0.02) or (p99 ≤ 0.8 × that C2's), with non-overlapping 95% CIs. (This fixes the tie-break that phase 1 left open.)
+- **Q2 overall:** a separate wire protocol is supported only if C3 wins in at least **two of the three new conditions** (`tls`, `fanout3`, `loss1`).
+- **Q3 (descriptive, no pass/fail):** for each stack, ratio of `tls` to `plain` median p50 and p99, with CIs.
+
+## Known threats specific to phase 2
+SROS2 enables encryption and access control on top of authentication, which is more work than plain mTLS; the MPCC fan-out is application-level; loss affects TCP stacks through retransmission timers (minimum RTO 200 ms on Linux) and DDS through its own reliability protocol, so differences under loss partly reflect TCP versus RTPS, not MSP versus the others. Rust/QUIC MPCC is not in phase 2 (its observation path closes the connection on any rejected frame and has no per-frame latency instrumentation); it is deferred to a phase 2b.
+
+## Phase 2 deviations
+*(none yet)*
