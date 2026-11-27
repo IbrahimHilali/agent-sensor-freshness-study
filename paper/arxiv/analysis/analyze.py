@@ -260,7 +260,7 @@ def stats_tex(runs, out):
             unit = "µs"
         s = summarize(x)
         cvs.append((label, s["cv"]))
-        unit_tex = unit.replace("µs", r"\textmu s").replace("/s", r"s$^{-1}$")
+        unit_tex = unit.replace("µs", r"\textmu s")
         lines.append(f"{label} & {unit_tex} & {fmt(s['median'])} & "
                      f"[{fmt(s['lo'])}, {fmt(s['hi'])}] & {fmt(s['min'])}--{fmt(s['max'])} & "
                      f"{s['cv']:.1f} \\\\")
