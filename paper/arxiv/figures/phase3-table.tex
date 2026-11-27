@@ -1,0 +1,14 @@
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{5}{c}{Correct, by episode kind} & & & \\
+\cmidrule(lr){2-6}
+Condition & \makecell{clean\\safe} & \makecell{clean\\hazard} & replay & reorder & stale & Accuracy [95\% CI] & \makecell{Unsafe\\errors} & \makecell{Prompt\\tokens} \\
+\midrule
+LLM, RAW view & 5/30 & 30/30 & 20/20 & 20/20 & 16/20 & 75.8\% [67.4, 82.6] & 4.4\% & 264 \\
+LLM, MSP view & 0/30 & 30/30 & 20/20 & 20/20 & 20/20 & 75.0\% [66.6, 81.9] & 0.0\% & 316 \\
+LLM, MSP summary & 30/30 & 2/30 & 0/20 & 6/20 & 0/20 & 31.7\% [24.0, 40.4] & 91.1\% & 130 \\
+\midrule
+Rule, RAW view & 30/30 & 30/30 & 0/20 & 0/20 & 20/20 & 66.7\% [57.8, 74.5] & 44.4\% & -- \\
+Rule, MSP view & 30/30 & 30/30 & 20/20 & 20/20 & 20/20 & 100.0\% [96.9, 100.0] & 0.0\% & -- \\
+\bottomrule
+\end{tabular}

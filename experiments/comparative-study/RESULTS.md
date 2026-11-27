@@ -14,3 +14,24 @@ Pre-registered protocol: [PROTOCOL.md](PROTOCOL.md) (committed before measuremen
 
 ## Next phases (specified, not run)
 Phase 2: mutual TLS on every stack that supports it, Rust MPCC (QUIC), several subscribers, lossy link. Phase 3: an agent task with a fixed accuracy floor (Q4). Also: fix the ROS 2 bridge benchmark (see paper/arxiv/README.md) and move C2 validation to Rust to retest Q1's latency cost.
+
+---
+
+# Phase 2 (2026-11-27, 160 runs, 0 failures)
+
+Full verdict: `results/phase2-analysis/verdict.md`; figure `fig-phase2.pdf`.
+
+- **Q2: C3 wins in 0/3 new conditions (mTLS/SROS2, 3 subscribers, 1% loss) → a separate wire protocol is NOT supported.**
+- Zero invalid deliveries in all 160 runs.
+- Security cost (TLS vs plain): Zenoh ≈ ×1.0; MQTT and MPCC p99 ×1.33–1.41; SROS2 p50 ×1.4–1.5.
+- 3 subscribers: ROS 2 at 5,000/s fell to 76% useful (p99 126 ms); others ≥ 98.9%.
+- 1% loss: ROS 2 (RTPS/UDP) 99.4% / 94.7% useful; Zenoh 95% / 84%, MPCC 96% / 81%, MQTT 19% / 9%, TCP stacks p99 150–210 ms (retransmission timer).
+
+# Phase 3 (2026-11-27, 120 episodes, Qwen2.5-3B-Instruct Q4_K_M, temperature 0)
+
+Full report: `phase3/report.md`; raw answers `phase3/results.jsonl`.
+
+- **H-A NOT supported**: unsafe errors RAW 4.4% → MSP 0.0%, but McNemar p = 0.12 and the model answered STOP to every MSP episode (clean accuracy 58.3% → 50.0%).
+- **H-B NOT supported**: summary uses 41% of MSP's tokens but accuracy falls 43 points (model answers CONTINUE almost always).
+- Rule controls: RULE-RAW 66.7% (wrong on all 40 replay/reorder episodes, all unsafe); RULE-MSP 100%.
+- **Title rule → "Do AI Agents Need a New Sensor Protocol? A Comparative Study of MCP, ROS 2, Zenoh and MQTT with Portable Safety Semantics".**

@@ -158,4 +158,4 @@ Accuracy; **unsafe-error rate** = fraction of ground-truth `STOP` episodes answe
 One small local model, one synthetic task, one sensor; the RAW condition is a reasonable but not unique way to present unvalidated data; results do not generalise to other models without replication.
 
 ## Phase 3 deviations
-*(none yet)*
+None. Run on 2026-11-27 with model file sha256 `48f4925de3417c3e259c5b460024ec9907458c52c9a7aab81269a4befd473e5e`, llama-cpp-python 0.3.16 (built from source, CPU, 4 threads). 120 episodes × 3 LLM conditions, all answers parsed. Results: `phase3/results.jsonl`, `phase3/report.md`.

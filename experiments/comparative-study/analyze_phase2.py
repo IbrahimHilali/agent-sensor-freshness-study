@@ -159,8 +159,9 @@ def main():
                 ax.set_ylabel(lab)
             if i == 0:
                 ax.set_title(CLABEL[cond], fontsize=8, color=INK)
-    axes[0, 0].legend(ncol=4, loc="upper left", bbox_to_anchor=(0, 1.42), fontsize=7.5)
-    fig.tight_layout()
+    h, l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, ncol=4, loc="upper center", fontsize=7.5)
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
     fig.savefig(os.path.join(out, "fig-phase2.pdf"))
     plt.close(fig)
 

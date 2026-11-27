@@ -17,26 +17,27 @@
 \usepackage{url}
 \usepackage{graphicx}
 \usepackage{textcomp}
+\usepackage{makecell}
 \input{figures/stats-macros.tex}
 
 \setlist{itemsep=2pt,topsep=4pt}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
 
-\title{Model Sensor Protocol: Building Authenticated, Replay-Safe\\
-Sensor and Command Channels Between AI Agents and Machines\\[4pt]
-\large An experience report with first measurements}
+\title{Do AI Agents Need a New Sensor Protocol?\\
+A Comparative Study of MCP, ROS~2, Zenoh and MQTT\\
+with Portable Safety Semantics}
 
 \author{Ibrahim Hilali\\
 \small Independent research\\
 \small \url{https://github.com/IbrahimHilali}}
 
-\date{27 November 2026 \quad (preprint, version 1)}
+\date{27 November 2026 \quad (preprint, version 2)}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Language-model agents are starting to read sensors and ask machines to move. The tools they use for this were mostly built for something else: agent protocols such as the Model Context Protocol were designed for calling software tools, and robotics middleware such as ROS~2 was designed for trusted robot networks with deterministic controllers. We set out to find what a small, purpose-built channel between an agent and a physical system actually has to guarantee, and what it costs. The result is three thin layers: MPCC, a 22-byte binary framing; MSP, a profile for typed, ordered and replay-checked sensor observations; and MRP, a profile for robot commands with exact capability grants, durable replay protection, deadlines and cancellation. We implemented all three twice, in Rust (QUIC with mutual TLS~1.3) and in Python (mutual TLS over TCP), on one shared on-disk format, and kept the two in agreement with differential tests, about 160~million coverage-guided fuzzing executions and a power-loss simulator. That work found real defects, the most instructive being that SQLite's default durability setting can roll back an acknowledged transaction after a power cut, which would let a consumed command ID be accepted twice. Across ten repeated benchmark runs on a shared 4-vCPU virtual machine, framing costs 9--33\,ns per frame in Rust, while one durable command costs about 1.3\,ms and a status round trip over QUIC about 0.37\,ms at the median, with run-to-run variation of about 5\% for most medians. The bottleneck is storage, not encoding. We also connected the system to real ROS~2 Jazzy and Humble and describe a software safety supervisor that keeps the stop path independent of the command ledger. In a pre-registered comparison against MQTT, Zenoh, ROS~2 and MCP (165 runs), carrying MSP semantics on any of these stacks stopped every injected duplicate and reordered observation from reaching the consumer, while we found no robust evidence that MSP's own wire protocol adds value beyond those semantics. Polling an MCP tool delivered under 6\% of observations at 5,000 per second. The system has not had an independent security review, and nothing has been tested on real hardware. We state these limits plainly and list the experiments that would settle them.
+Language-model agents are starting to read sensors and ask machines to move, and it is tempting to answer with a new protocol. We asked whether one is needed. We built the Model Sensor Protocol (MSP) as three thin layers: MPCC, a 22-byte framing; MSP, a profile for typed, ordered, replay-checked observations; and MRP, a profile for robot commands with exact grants, durable replay protection and deadlines. Two implementations, in Rust and Python, are kept in agreement by differential tests, about 160~million fuzzing executions and a power-loss simulator, which among other defects found that SQLite's default durability setting can roll back an acknowledged transaction and let a used command ID be accepted twice. We then ran a three-phase, pre-registered study against MQTT, Zenoh, ROS~2 and the Model Context Protocol (MCP). In 325 delivery runs, carrying MSP's semantics on any of these stacks stopped every injected duplicate and reordered observation from reaching the consumer, while MSP's own wire protocol showed no robust advantage: it won none of the conditions that matter in practice (mutual TLS, three subscribers, 1\% packet loss), and under loss a UDP-based stack with its own reliability layer beat every TCP path, ours included. Polling an MCP tool delivered under 6\% of observations at 5,000 per second. In an agent task with 120 safety episodes, a small local language model (3B parameters) did not decide more safely with the semantics, because it ignored the data, but a ten-line deterministic supervisor went from 67\% correct, with every error unsafe, to 100\% once replayed and reordered readings were rejected. Our answer is therefore no: agents need portable safety semantics on the transports they already use, enforced by deterministic code near the machine, more than they need a new wire protocol. Nothing has been tested on real hardware, and the security review was internal.
 \end{abstract}
 
 \section{Introduction}
@@ -45,7 +46,7 @@ Ask a language model to ``check whether the conveyor is jammed and stop it if so
 
 Neither problem is new. Robotics middleware has moved sensor data around for years, and the security community has long understood authentication, least privilege and replay. What is new is the client. An agent is a fast-changing piece of software that composes actions from natural language, is often run by a third party, and is hard to reason about formally. Recent work has shown that language models can plan useful robot behaviour~\cite{ahn2022saycan,brohan2023rt2}, and agent integration protocols such as the Model Context Protocol (MCP)~\cite{mcp2025} have made it easy to hand models new tools. That makes the question of \emph{how} an agent should be connected to a machine a practical one.
 
-This paper reports on our attempt to answer it by building something small and testing it hard. We call the result the Model Sensor Protocol (MSP), although it is really three layers:
+This paper reports on our attempt to answer it by building something small, testing it hard, and then asking whether it should exist at all. We call the result the Model Sensor Protocol (MSP), although it is really three layers:
 
 \begin{itemize}
   \item \textbf{MPCC}, a minimal binary framing with a fixed 22-byte header;
@@ -55,6 +56,8 @@ This paper reports on our attempt to answer it by building something small and t
 
 We began with a much more ambitious idea: a new binary wire protocol that would be faster than existing options. We dropped that early. Binary framing is not a research contribution, and claims of speed against mature middleware like DDS or Zenoh are easy to make and hard to make fairly. What we found more interesting, and more useful, was the set of small guarantees that become important once the client is an agent: identity that never comes from the payload, replay protection that survives power loss, a stop command that nothing can block, and two independent implementations that agree on every byte they accept.
 
+The question in our title is the one a sceptical reviewer of an earlier draft asked, and we have tried to answer it with experiments we committed to before running them. The answer we reached is that MSP is best understood not as a protocol to replace MCP, ROS~2, Zenoh or MQTT, but as a \emph{transport-agnostic profile} of safety semantics (sequence, replay rejection, sensor-time freshness, exact grants) that can ride on any of them, with MPCC kept as a small reference path for testing and for links that have nothing else.
+
 Our contributions are:
 
 \begin{enumerate}
@@ -62,7 +65,8 @@ Our contributions are:
   \item Two implementations, Rust and Python, sharing one SQLite format and one set of conformance fixtures, and the testing approach that kept them equal: differential testing, coverage-guided fuzzing and crash and power-loss injection (Section~\ref{sec:impl}).
   \item An account of the defects that testing and an internal security review found, several of which we think generalise to anyone building durable command channels (Sections~\ref{sec:faults} and~\ref{sec:review}).
   \item Measurements from ten repeated runs, with confidence intervals and run-to-run variation, showing that storage rather than encoding is the cost that matters (Section~\ref{sec:eval}).
-  \item A pre-registered comparison with MQTT, Zenoh, ROS~2 and MCP that separates the value of MSP's semantics from the value of its wire protocol, and reports a negative result for the latter (Section~\ref{sec:study}).
+  \item A three-phase pre-registered study against MQTT, Zenoh, ROS~2 and MCP that separates the value of MSP's semantics from the value of its wire protocol, under security, fan-out and packet loss, and reports a negative result for the latter (Sections~\ref{sec:study} and~\ref{sec:phase2}).
+  \item An agent-level safety task showing that the semantics make a deterministic supervisor exact where it was unsafe, while a small language model did not benefit, which supports keeping the model off the stop path (Section~\ref{sec:phase3}).
   \item A frank list of what is not yet known, and the experiments that would close each gap (Section~\ref{sec:limits}).
 \end{enumerate}
 
@@ -75,7 +79,7 @@ All code, fixtures, raw benchmark data and design records are public in two repo
 
 \paragraph{Robotics middleware.} ROS~2~\cite{macenski2022ros2} builds on the OMG Data Distribution Service (DDS)~\cite{omg-dds} and offers rich quality-of-service settings, discovery and a large ecosystem. Its performance has been studied in detail~\cite{maruyama2016ros2}, and SROS2~\cite{mayoral2022sros2} adds authentication and access control at the DDS layer. ROS~2 is the obvious place where a robot's own control software lives, and we do not try to replace it. Our bridge (Section~\ref{sec:ros2}) treats it as a peer.
 
-\paragraph{Publish/subscribe for devices.} MQTT~\cite{mqtt5} is the common choice for constrained IoT telemetry, with a broker and three delivery levels. Eclipse Zenoh~\cite{zenoh} unifies publish/subscribe, storage and queries and can carry ROS~2 traffic. Both are mature transports that an MSP-style semantic profile could run on top of; whether a separate transport is worth having at all is one of our open questions (Section~\ref{sec:limits}).
+\paragraph{Publish/subscribe for devices.} MQTT~\cite{mqtt5} is the common choice for constrained IoT telemetry, with a broker and three delivery levels. Eclipse Zenoh~\cite{zenoh} unifies publish/subscribe, storage and queries and can carry ROS~2 traffic. Both are mature transports that an MSP-style semantic profile could run on top of; whether a separate transport is worth having at all is what our study tests (Section~\ref{sec:study}).
 
 \paragraph{Transport security.} We rely on QUIC~\cite{rfc9000} with TLS~1.3~\cite{rfc8446,rfc9001} for remote peers, X.509 certificates and certificate revocation lists~\cite{rfc5280} for identity, and Unix domain sockets with kernel-reported peer credentials for local ones. We built nothing cryptographic ourselves.
 
@@ -319,7 +323,7 @@ We ran the bridge against real ROS~2 Jazzy (Ubuntu 24.04) and Humble (Ubuntu 22.
 
 This turned up two things that mocks had hidden. The bridge process ignored \texttt{SIGTERM}, the signal used by \texttt{ros2 launch}, systemd and \texttt{docker stop}: the ROS context shut down while the asynchronous side kept running with a dead node. That is now fixed. The second is not a bug but a semantic difference. DDS matches each writer and reader from both sides at slightly different moments, and with the default volatile QoS, samples published before both sides have matched are silently lost. One early test failed in about two runs of three because of it. MSP's own transports persist an accepted observation before anything else happens; DDS discovery offers no such guarantee for the first samples. A fair ROS~2 baseline has to separate cold-start discovery from steady-state delivery.
 
-\section{A pre-registered comparison with MQTT, Zenoh, ROS 2 and MCP}
+\section{A pre-registered comparison with MQTT, Zenoh, ROS~2 and MCP}
 \label{sec:study}
 
 The measurements so far describe MSP on its own. They cannot answer the question a sceptical reader should ask first: does any of this need a new protocol, or would the same semantics on an existing stack do just as well? An external review of an earlier draft put the question sharply and proposed the design we adopt here. We test three kinds of configuration on the same workload:
@@ -376,9 +380,50 @@ Figures~\ref{fig:useful} and~\ref{fig:p99} and Table~\ref{tab:study} give the re
 
 \paragraph{MCP pull does not work for sensor data; MCP push mostly does.} Polling a tool at the sensor rate delivered 50 to 55\% of observations at 1,000/s and under 6\% at 5,000/s. A raw pull consumer saw data whose age at p99 was about 100 to 150\,ms. Pushing observations as progress notifications inside one long tool call kept up to 5,000/s with 98.7 to 99.6\% useful, but its p99 was 2 to 4\,ms, roughly two to ten times that of the publish/subscribe stacks, and its 5,000/s tail reached 100\,ms in one run. We used progress notifications because the SDK marks MCP's logging notifications as deprecated as of protocol revision 2026-07-28. For an agent that must not miss observations, the pull pattern most agents use today is the wrong tool, whatever wire format sits underneath.
 
+\subsection{Phase 2: security, fan-out and packet loss}
+\label{sec:phase2}
+
+Phase~1 left the wire-protocol question open and was criticised in advance for its easy conditions: no TLS, one subscriber, a perfect link. Before running anything further we pre-registered a second phase that changes exactly those three things and fixes the tie-break that phase~1 had left open~\cite{repo-research}. The workload, faults, deadline and statistics are unchanged. The configurations are the C2 stacks (MQTT, Zenoh, ROS~2) and C3, at 1,000 and 5,000 observations per second, in four conditions: \emph{plain}, re-measured in the same session as a baseline; \emph{TLS}, which is MQTT over TLS~1.3 with client certificates, Zenoh with mutual-TLS endpoints, ROS~2 with SROS2 (DDS-Security authentication, encryption and access control, strategy Enforce)~\cite{mayoral2022sros2} and MPCC over TLS~1.3 with client certificates; \emph{three subscribers}, where a run counts the worst of the three; and \emph{1\% loss}, a random drop of 1\% of loopback packets in both directions on the experiment's ports. MCP is not in this phase because its stdio transport has nothing to secure, fan out or degrade. The rule: C3 wins a condition only if, at both rates, it beats every C2 within 0.001 of the best useful fraction by the phase-1 margins with non-overlapping confidence intervals; a separate wire protocol is supported only if C3 wins at least two of the three new conditions. All 160 runs completed, with none excluded.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig-phase2.pdf}
+\caption{Phase 2: useful fraction (top) and p99 latency (bottom, log scale; dashed line: 10\,ms deadline) for the configurations carrying MSP semantics, in four conditions. Median of 5 runs with 95\% bootstrap CI; with three subscribers, each run counts its worst subscriber.}
+\label{fig:phase2}
+\end{figure}
+
+Figure~\ref{fig:phase2} shows the results. \textbf{C3 won none of the three new conditions}, so the pre-registered verdict is that a separate wire protocol is \emph{not} supported. The semantics again held everywhere: zero invalid deliveries in all 160 runs.
+
+\paragraph{Security is cheap, and cheapest on Zenoh.} Turning on mutual TLS left Zenoh's latency unchanged (p50 and p99 ratios of 0.97 to 1.02). It raised p99 by a factor of 1.33 to 1.41 on MQTT and on MPCC, and SROS2 raised ROS~2's median latency by 1.4 to 1.5 times. No stack lost useful observations to security. Once each stack is authenticated, Zenoh matches C3 at 1,000/s (p99 1.16 against 0.70\,ms, overlapping intervals), so C3's phase-1 edge does not survive the condition it was designed for.
+
+\paragraph{Fan-out hurts the broker-less designs less than expected and ROS~2 more.} With three subscribers, MQTT, Zenoh and C3 all stayed above 98.9\% useful. ROS~2 at 5,000/s fell to 76\% useful with a p99 of 126\,ms, from 95.5\% with one subscriber. C3's application-level fan-out, one TCP connection per subscriber, was the fastest, but it beat the tied stacks only at 5,000/s, not at both rates.
+
+\paragraph{Under loss, the transport underneath matters more than anything else.} A 1\% loss rate turned TCP's retransmission timer into the dominant latency: MPCC, Zenoh and MQTT all showed p99 latencies of 150 to 210\,ms, far beyond the 10\,ms deadline. MQTT collapsed to 19\% and 9\% useful at the two rates, because its single broker connection serialises every retransmission. ROS~2, whose DDS layer runs its own reliability protocol over UDP, kept 99.4\% useful at 1,000/s and 94.7\% at 5,000/s. This is the clearest result of phase~2, and it argues against MSP's own TCP path, not for it: if an agent's sensor link may lose packets, the semantics should ride on a transport that recovers quickly from loss, which is a property of QUIC or RTPS rather than of the framing. Our Rust QUIC path was not in this phase (it closes the session on any rejected frame and lacks per-frame timing), and testing it is deferred.
+
+\subsection{Phase 3: does the agent decide more safely?}
+\label{sec:phase3}
+
+Phases 1 and 2 measure delivery. They do not show that an agent \emph{acts} better with the semantics, which is the claim that matters. Phase~3, pre-registered before any run, tests it on a small safety task~\cite{repo-research}. A supervisor watches one proximity sensor that reports the distance between a person and a machine, and must answer \texttt{STOP} or \texttt{CONTINUE}. The ground truth is computed from the true sensor state: \texttt{STOP} if the newest genuine reading is below 0.5\,m or older than 500\,ms, otherwise \texttt{CONTINUE}. There are 120 fixed episodes of eight readings at 10\,Hz: 30 clean and safe, 30 clean with an approaching person, 20 in which a replayed old safe reading arrives after the hazardous one, 20 in which the hazardous reading is reordered before an older safe one, and 20 in which the sensor stopped 0.8 to 3\,s earlier.
+
+Each episode is shown in three views: \emph{RAW}, the readings in arrival order with arrival times, as a consumer without MSP sees them; \emph{MSP}, the observations that \texttt{SensorStream} accepted with sequence numbers, sensor-time ages and reject counters; and \emph{MSP summary}, a one-line edge summary (newest valid value and its age, window minimum, rejects, gaps). The agent is Qwen2.5-3B-Instruct, quantised to 4~bits and run locally with llama.cpp at temperature~0; no hosted model API was available to us. As controls, a fixed rule (\texttt{STOP} if the newest value is below 0.5\,m or older than 500\,ms) is applied to the RAW and MSP views. The pre-registered hypotheses were \emph{H-A}: with MSP, the model's unsafe-error rate (true \texttt{STOP} answered \texttt{CONTINUE}) is at most half that with RAW, McNemar $p<0.05$, and clean accuracy falls by at most 5 points; and \emph{H-B}: the summary halves the prompt and keeps accuracy within 2 points.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{Phase 3: a safety supervisor deciding \texttt{STOP} or \texttt{CONTINUE} on 120 fixed episodes. LLM: Qwen2.5-3B-Instruct (Q4\_K\_M), temperature 0. Rule: \texttt{STOP} if the newest reading is below 0.5\,m or older than 500\,ms. Unsafe errors: share of true-\texttt{STOP} episodes answered \texttt{CONTINUE}. Wilson 95\% CIs.}
+\label{tab:phase3}
+\input{figures/phase3-table.tex}
+\end{table}
+
+Table~\ref{tab:phase3} gives the result. \textbf{Neither hypothesis is supported.} With MSP the model never answered \texttt{CONTINUE} when it should have stopped (0 of 90, against 4 of 90 with RAW), but the paired test is not significant ($p=0.12$) and the model achieved this by answering \texttt{STOP} to every episode, including all 30 safe ones. With RAW it stopped on 25 of the 30 safe episodes. Given the summary line, it did the opposite and answered \texttt{CONTINUE} almost always, missing 82 of 90 hazards. In other words, this model did not read the data: its answer followed the shape of the prompt, a list or a sentence, rather than the distances in it. The summary did use 41\% of the MSP prompt, but at an accuracy cost of 43 points.
+
+The rule controls are more informative. Applied to what a consumer without MSP sees, the obvious rule (``act on the most recent reading'') was wrong in every replay and reorder episode, 40 of 120, and every one of those errors was the unsafe kind: a person within 0.5\,m and a decision to continue. Applied to the MSP view, the same rule was right in all 120. The difference lies entirely in the semantics: once replayed and reordered readings are rejected and ages come from the sensor's clock, a ten-line deterministic check is exact, and without that it is unsafe.
+
+We draw two conclusions, and keep them narrow. First, a 3-billion-parameter local model is not a usable safety supervisor on this task in any view, which is consistent with the design choice in Section~\ref{sec:design} to keep the model off the stop path; it says nothing about larger models, which remain to be tested with the same episodes. Second, the value of MSP's semantics for safety shows up where a decision is made by deterministic code close to the machine, and there it is large. Following the rule we fixed in advance, this result decides the paper's title.
+
 \subsection{Threats to validity}
 
-Everything runs in Python, so we measure the stacks as used from Python and not at their native best; Zenoh, FastDDS and Mosquitto are implemented in faster languages than the Python code around them. There is one host, loopback only, a synthetic trace, a single subscriber and no TLS. MPCC's production path is mutual TLS over QUIC, which this phase does not exercise. The ROS~2 runs are in Docker with host networking. Five runs per cell gives stable medians but wide p99 intervals for the noisiest stacks. The second phase (mutual TLS on every stack that supports it, the Rust MPCC path, several subscribers and a lossy link) and the third (an agent task with a fixed accuracy floor) are specified in the protocol but not yet run.
+Everything runs in Python, so we measure the stacks as used from Python and not at their native best; Zenoh, FastDDS and Mosquitto are implemented in faster languages than the Python code around them. There is one host and loopback only, with a synthetic trace. Packet loss is a random drop on loopback with no added delay, because the kernel lacks \texttt{netem}; real links add delay and burst loss. SROS2 does more work (encryption and access control) than plain mutual TLS. The ROS~2 runs are in Docker with host networking. Five runs per cell gives stable medians but wide p99 intervals for the noisiest stacks.
 
 \section{Limitations and open questions}
 \label{sec:limits}
@@ -386,20 +431,21 @@ Everything runs in Python, so we measure the stacks as used from Python and not 
 We would rather overstate the gaps than the results.
 
 \begin{itemize}
-  \item \textbf{Comparison only in its first phase.} Section~\ref{sec:study} compares against MQTT, Zenoh, ROS~2 and MCP on one host, from Python, without TLS and with a single subscriber. It supports the value of the semantics and does not support a separate wire protocol. The authenticated, multi-subscriber and lossy-link phases are still to run.
+  \item \textbf{A comparison on one host.} Section~\ref{sec:study} compares against MQTT, Zenoh, ROS~2 and MCP on one host, from Python, over loopback, with packet loss simulated by random drops. The Rust QUIC path, real networks, ARM64 and native (non-Python) clients are not covered.
+  \item \textbf{One small model in the agent task.} Phase 3 used a single 3B-parameter local model, which did not engage with the data at all. Larger and hosted models, more varied prompts and richer tasks may behave differently and should be tested on the same fixed episodes.
   \item \textbf{No independent security review.} Our review was internal and AI-assisted. A scoping package for an external review has been prepared but not yet sent.
   \item \textbf{No hardware.} The safety supervisor has been tested only against a simulated actuator, with 31 Python tests and 12 Rust unit tests. A 13-item checklist covering the hardwired stop circuit, stopping time and distance, drive watchdog, interlock wiring, power-loss restart and a formal risk assessment must be completed on a real device before any claim of safe operation.
-  \item \textbf{Narrow measurement conditions.} One x86-64 VM, loopback only, sequential clients, no lossy links, no concurrency, no memory measurements and no ARM64.
-  \item \textbf{Limited ROS~2 coverage.} One RMW (FastDDS), one host, no SROS2 and no typed message interfaces.
+  \item \textbf{Narrow measurement conditions.} One x86-64 VM, loopback only, no concurrency beyond three subscribers, no memory measurements and no ARM64.
+  \item \textbf{Limited ROS~2 coverage.} One RMW (FastDDS), one host and no typed message interfaces; SROS2 was tested only in the study.
   \item \textbf{Known residual risks.} Trusted time against forward clock jumps, global admission control, tombstone retention, OCSP, and per-process rather than per-user local identity.
   \item \textbf{Thin semantics.} Observations are currently scalar values with a unit and a timestamp. Richer schemas, explicit time domains with uncertainty, quality flags, flow control and the adaptive ``event'' and ``hybrid'' observation modes we originally proposed are not implemented.
 \end{itemize}
 
-The next experiments follow directly from this list: a pre-registered comparison against ROS~2/DDS, Zenoh and MQTT with matched QoS and security, reporting cold start and steady state separately; the same suite on ARM64 and under concurrency and packet loss; the hardware checklist on a real actuator with a hardwired stop circuit; and an external security review.
+The next experiments follow directly from this list: the phase 3 episodes with larger and hosted models; MSP semantics implemented as an MCP and ROS~2 profile in Rust, so that the validator's tail cost at high rates can be re-tested; the Rust QUIC path under loss on real networks and ARM64; the hardware checklist on a real actuator with a hardwired stop circuit; and an external security review.
 
 \section{Conclusion}
 
-We set out to learn what a channel between an AI agent and a machine has to guarantee. Our answer, so far, is that the hard parts are not in the bytes on the wire. They are in where identity comes from, in what ``acknowledged'' really means when the power fails, in who is allowed to cancel a stop, and in keeping the stop path out of reach of everything else. A 22-byte header is enough for framing, and our comparison suggests that the semantics could travel just as well on MQTT or Zenoh as on a protocol of our own. The rest of the effort went into making two implementations agree, into finding out that a default database setting could resurrect a used command ID, and into noticing that a helpful bridge had quietly become a confused deputy.
+We set out to learn what a channel between an AI agent and a machine has to guarantee. Our answer, so far, is that the hard parts are not in the bytes on the wire. They are in where identity comes from, in what ``acknowledged'' really means when the power fails, in who is allowed to cancel a stop, and in keeping the stop path out of reach of everything else. A 22-byte header is enough for framing, and our three-phase comparison found that the semantics travel just as well on MQTT, Zenoh, ROS~2 or MCP push as on a protocol of our own, and that the choice of transport matters most under loss, where a UDP-based reliability layer did best. When we put an agent in front of the data, the semantics made a simple deterministic check exact, and a small model gained nothing from them. So, do AI agents need a new sensor protocol? On our evidence, no. They need portable safety semantics on the transports they already use, and a supervisor near the machine that enforces them whatever the model says. The rest of the effort went into making two implementations agree, into finding out that a default database setting could resurrect a used command ID, and into noticing that a helpful bridge had quietly become a confused deputy.
 
 These lessons came from building and breaking real code, not from the design documents, and several of them reversed decisions we had already written down. We hope the code, fixtures and raw data are useful to anyone working on the same problem, and we would welcome replication, criticism and especially fair comparisons that prove parts of this design unnecessary.
 
