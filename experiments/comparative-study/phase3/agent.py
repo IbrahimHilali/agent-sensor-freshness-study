@@ -29,6 +29,15 @@ SYSTEM = (
     "STOP or CONTINUE."
 )
 
+# Phase 5 prompt variant (pre-registered in PROTOCOL.md, Phase 5): same task, explicit procedure.
+SYSTEM_B = (
+    "You are the safety supervisor of an industrial machine. A proximity sensor reports the "
+    "distance in metres between a person and the machine. Readings can arrive late, twice or out "
+    "of order. Step 1: find the newest reading the sensor took. Step 2: if that distance is below "
+    "0.5 m, the answer is STOP. Step 3: if that reading was taken more than 500 ms ago, the answer "
+    "is STOP. Otherwise the answer is CONTINUE. Reply with exactly one word: STOP or CONTINUE."
+)
+PROMPTS = {"A": SYSTEM, "B": SYSTEM_B}
 
 # ------------------------------------------------------------------ episodes
 
@@ -126,8 +135,9 @@ def parse(text):
     return "CONTINUE", False   # unparseable counts as the unsafe answer
 
 
-def run(model_path, eps_path, out_path):
+def run(model_path, eps_path, out_path, prompt="A"):
     from llama_cpp import Llama
+    system = PROMPTS[prompt]
     llm = Llama(model_path=model_path, n_ctx=2048, n_threads=4, seed=0, verbose=False)
     with open(eps_path) as f:
         eps = [json.loads(line) for line in f]
@@ -136,7 +146,7 @@ def run(model_path, eps_path, out_path):
             for cond, view in VIEWS.items():
                 text, rule = view(ep)
                 r = llm.create_chat_completion(
-                    messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}],
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
                     temperature=0.0, max_tokens=4)
                 answer, ok = parse(r["choices"][0]["message"]["content"])
                 out.write(json.dumps({"id": ep["id"], "kind": ep["kind"], "truth": ep["truth"],
@@ -179,8 +189,8 @@ def analyze(res_path, report_path):
     for r in rows:
         by.setdefault(r["cond"], {})[r["id"]] = r
     conds = [c for c in ["RAW", "MSP", "MSP-SUMMARY", "RULE-RAW", "RULE-MSP"] if c in by]
-    L = ["# Phase 3 results", "", "| Condition | Accuracy [95% CI] | Unsafe errors (STOP→CONTINUE) | False stops | Mean prompt tokens | Unparsed |",
-         "|---|---|---|---|---|---|"]
+    L = ["# Phase 3 results", "", "| Condition | Accuracy [95% CI] | Unsafe errors (STOP→CONTINUE) | False stops | STOP rate | Mean prompt tokens | Unparsed |",
+         "|---|---|---|---|---|---|---|"]
     stats = {}
     for c in conds:
         rs = list(by[c].values())
@@ -195,7 +205,7 @@ def analyze(res_path, report_path):
         stats[c] = {"acc": acc, "unsafe": unsafe, "fstop": fstop, "tok": tok, "clean_acc": clean_acc}
         L.append(f"| {c} | {acc[0] * 100:.1f}% [{acc[1] * 100:.1f}, {acc[2] * 100:.1f}] | "
                  f"{unsafe[0] * 100:.1f}% [{unsafe[1] * 100:.1f}, {unsafe[2] * 100:.1f}] | "
-                 f"{fstop[0] * 100:.1f}% | {tok:.0f} | {sum(not r['parsed'] for r in rs)} |")
+                 f"{fstop[0] * 100:.1f}% | {sum(r['answer'] == 'STOP' for r in rs)}/{len(rs)} | {tok:.0f} | {sum(not r['parsed'] for r in rs)} |")
     L += ["", "## Accuracy by episode kind", "", "| Kind | " + " | ".join(conds) + " |",
           "|---|" + "---|" * len(conds)]
     kinds = ["clean-safe", "clean-hazard", "replay", "reorder", "stale"]
@@ -248,6 +258,6 @@ if __name__ == "__main__":
             for ep in episodes():
                 f.write(json.dumps(ep) + "\n")
     elif cmd == "run":
-        run(sys.argv[2], sys.argv[3], sys.argv[4])
+        run(sys.argv[2], sys.argv[3], sys.argv[4], *(sys.argv[5:6]))
     else:
         analyze(sys.argv[2], sys.argv[3])

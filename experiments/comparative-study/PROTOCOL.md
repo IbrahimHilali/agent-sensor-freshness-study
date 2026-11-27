@@ -180,3 +180,28 @@ Workload, faults, metrics, deadline and statistics as phase 1. Rates 1,000 and 5
 **Decision rule.** For each stack, the custom frame is **not needed** for the benefit if, at both rates, N delivers 0 invalid observations, N's median useful fraction is at least C2's − 0.01, and N's median p99 is at most 1.25 × C2's. Otherwise the result is "the frame contributes". Reported also: per-run p99 values for all cells, and N/C1 p99 ratios (cost of fields plus check without the frame).
 
 **Note on durability (applies to phases 1–4).** All study receivers keep the high-water mark in memory (`SensorStream` without `ObservationStateStore`). The study therefore measures live duplicate and reorder rejection, not replay rejection after a receiver restart.
+
+---
+
+# Phase 5 (pre-registered 2026-11-27, before any phase-5 measurement; prompted by the external review of preprint v4)
+
+The v4 review found that (i) the zero-invalid result is true by construction under the phase 1–4 fault model, (ii) the Q1 cost verdict changed between sessions and was attributed to the validator without isolating it, (iii) the durable path, timestamp and identity checks and authentication were never exercised, (iv) the EXTRA cost came from an uncontrolled comparison, and (v) the agent model answered almost always STOP in both list views. Phase 5 addresses each with the smallest experiment that can. Smoke runs made before this registration to check code (not used): one C1J-Zenoh and one D-Zenoh run at 1,000/s, one faults.py run, one extra_ab.py run.
+
+## 5a. Payload control and session replication (`harness/run5.py`)
+Configurations on Zenoh and MQTT, phase 1 settings, rates 1,000 and 5,000/s, 5 runs per cell, interleaved in seeded order, in **3 sessions** run back to back on the same VM (fresh processes and brokers each run; this tests within-VM session drift only, not different machines or days):
+- `C1` bare value, no check · `C1J` the phase-4 JSON fields, parsed, no check · `N` the same JSON, checked (phase 4) · `C2` MPCC frame + SensorStream.
+Derived ratios of median p99, per session: payload cost C1J/C1, check cost N/C1J, frame cost C2/N, and the Q1 ratio C2/C1.
+**Rules.** (1) The Q1 cost verdict for a stack and rate (C2/C1 ≤ 1.25) is called *stable* only if it is the same in all 3 sessions; otherwise *unstable*, and the paper must not report a pass or fail for it. (2) The cost is attributed to the check only if N/C1J > 1.25 in all 3 sessions, and to the payload only if C1J/C1 > 1.25 in all 3 sessions; otherwise *unattributed*.
+**Statistics.** Medians with exact order-statistic intervals (for n = 5, [min, max] has 93.75% coverage); for pooled 15-run cells, the order-statistic interval with ≥ 95% coverage; percentile-bootstrap 95% CI for ratios of medians (10,000 resamples, seed 20261131); variance components of log p99 (between-session vs within-session) by one-way random-effects ANOVA.
+
+## 5b. Durable receiver (`harness/run5.py`, session 1 only)
+`D-Zenoh`: C2 on Zenoh with `ObservationStateStore` (synchronous=EXTRA, one commit per observation before it counts), at 100 and 1,000/s, 5 runs. Descriptive: useful fraction, p99, achieved rate.
+
+## 5c. Fault classes (`phase5/faults.py`, deterministic)
+Six faults, each followed by 20 genuine frames: exact duplicate; adjacent reorder; timestamp regression with increasing sequence; wrong sensor name; injected frame with a forged high sequence (sent without the publisher's credentials); replay of an old frame after receiver restart. Three receivers: U (unauthenticated, in memory, identity from payload, as in phases 1–4), A (mutual TLS with grants, in memory), AD (A plus durable store). Reported: fault accepted (0/1) and genuine frames accepted afterwards.
+
+## 5d. EXTRA vs FULL A/B (`phase5/extra_ab.py`)
+Same code and machine, rollback-journal (DELETE) mode, 500 durable saves per run on a fresh database on the ext4 root disk, 10 runs per setting in alternating order. Reported: median per-commit p50/p99 and saves/s; ratio EXTRA/FULL.
+
+## 5e. Agent task with larger models and a second prompt (`phase3/agent.py`)
+Same 120 episodes and views. Models (Docker Hub `ai/` GGUF, sha256 recorded with results): Qwen2.5-7B-Instruct Q4_K_M and Llama-3.1-8B-Instruct Q4_K_M; plus the phase-3 Qwen2.5-3B. Prompts: A (phase 3) and B (`SYSTEM_B`, an explicit step-by-step rule). Temperature 0, same parser. H-A and H-B as in phase 3, evaluated separately for each model × prompt; STOP rate per view reported. Exploratory: no title or framing decision depends on it. If a model cannot be downloaded or run, that is recorded and it is skipped.

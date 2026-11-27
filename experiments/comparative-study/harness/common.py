@@ -62,7 +62,7 @@ def payload(mode, idx, value, flags, stamp):
         return head
     if mode == "raw":
         return head + RAW.pack(value)
-    if mode == "native":   # phase 4: the stack's ordinary message representation, no MPCC frame
+    if mode in ("native", "json"):   # phase 4/5: plain fields, no MPCC frame ("json": same payload, no check)
         return head + json.dumps({"sensor": SENSOR, "seq": idx, "t": 1_764_000_000_000 + idx,
                                   "value": value, "unit": UNIT}).encode()
     obs = Observation(SENSOR, value, UNIT, 1_764_000_000_000 + idx)  # ms timestamps, monotone in idx
@@ -117,6 +117,13 @@ class Consumer:
         self.mode = mode
         self.stream = SensorStream(STREAM_ID, max_gap=2**32) if mode == "msp" else None
         self.native = NativeStream() if mode == "native" else None
+        self.store = None
+        if mode == "durable":   # phase 5: SensorStream + ObservationStateStore (EXTRA), persist before accept counts
+            import tempfile
+            from physical_protocols.observation_store import ObservationStateStore
+            self._tmp = tempfile.mkdtemp()
+            self.stream = SensorStream(STREAM_ID, max_gap=2**32)
+            self.store = ObservationStateStore(self._tmp + "/obs.db")
         self.records = []        # (latency_ns, idx, flags, accepted)
         self.rejected = 0
         self.done = False
@@ -134,9 +141,18 @@ class Consumer:
             except (ProtocolError, ValueError, TypeError):
                 accepted = False
                 self.rejected += 1
+        elif self.mode == "json":
+            json.loads(bytes(data[INSTR.size:]))
         elif self.stream is not None:
             try:
+                before = self.stream.status
                 self.stream.accept(decode(bytes(data[INSTR.size:])), expected_sensor=SENSOR)
+                if self.store is not None:
+                    try:
+                        self.store.save("bench", STREAM_ID, self.stream.status)
+                    except BaseException:
+                        self.stream.revert(before)
+                        raise
             except ProtocolError:
                 accepted = False
                 self.rejected += 1
