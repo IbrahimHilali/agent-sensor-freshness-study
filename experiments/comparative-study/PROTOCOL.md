@@ -23,6 +23,10 @@ Only Q1 and Q2 are tested in phase 1.
 | C1-ROS2 | ROS 2 Jazzy, rclpy, FastDDS, reliable, keep-last depth 1000 | raw value | none |
 | C2-ROS2 | same | MPCC frame with MSP observation | `SensorStream` |
 | C3-MPCC | MPCC over loopback TCP (asyncio), no broker | MPCC frame with MSP observation | `SensorStream` |
+| C1-MCPpush | MCP Python SDK 2.3.0, stdio; agent calls one `stream` tool, server pushes each observation as a progress notification | raw value, base64 in JSON | none |
+| C2-MCPpush | same | MPCC frame with MSP observation, base64 in JSON | `SensorStream` |
+| C1-MCPpull | MCP, stdio; server keeps a latest-value slot, agent calls `read_sensor` at the target rate | raw value, base64 | none |
+| C2-MCPpull | same | MPCC frame with MSP observation, base64 | `SensorStream` |
 
 All configurations are Python, single publisher and single subscriber process, same host, loopback, no TLS (phase 1). C1 and C2 on the same middleware use identical transport settings; only the payload and the validation differ. Every configuration is **reliable with a bounded queue of 1000** messages where the middleware exposes one; MQTT and the MPCC TCP path rely on TCP back-pressure with the same 1000-message bound in the subscriber's application queue.
 
@@ -76,4 +80,11 @@ Python everywhere (measures the stacks as used from Python, not their native bes
 
 ## Deviations
 
-*(none yet)*
+All of the following were made on 2026-11-27 **before any measured run**. Only pilot/smoke runs (not used in the analysis) had been executed.
+
+1. **MCP added** (C1/C2-MCPpush, C1/C2-MCPpull), at the author's request: MCP is the protocol agents use today and the most relevant baseline for an "AI-native" claim. MCP C2 configurations count as candidates for "best C2" in the Q2 rule. Push uses progress notifications because the MCP logging capability is deprecated as of protocol revision 2026-07-28 (SEP-2577). In the pull configurations, reading the same latest value twice counts as an invalid (duplicate) delivery, because a consumer without sequence numbers cannot tell it from a new reading.
+2. **Zenoh publisher uses `CongestionControl.BLOCK`** (Zenoh's default for `put` is DROP). This is required to match "reliable with a bounded queue".
+3. **Metric added: `not_received`** (original observations that never arrived at the consumer at all), next to `lost` (never accepted as a valid, in-order observation). This separates transport loss from validation rejects; for C2/C3, `lost − not_received` is what `SensorStream` rejected.
+4. **C3 rejects an invalid frame without closing the connection**, as C2 does. (The production MPCC servers close the session on any reject; that behaviour would penalise C3 for a policy choice, not a transport property.)
+5. **Harness fix found in pilot runs:** the publisher's pacing loop busy-waited without releasing the Python GIL, which starved paho-mqtt's network thread at 5,000/s (2% delivery). The pacer now yields with `sleep(0)`; this applies to every configuration.
+6. **ROS 2 discovery** limited to localhost (`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`) with a random domain ID per run; the publisher waits for the subscription to match plus 1 s before sending, so the DDS first-sample loss documented earlier does not count against ROS 2.
