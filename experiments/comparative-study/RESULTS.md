@@ -35,3 +35,9 @@ Full report: `phase3/report.md`; raw answers `phase3/results.jsonl`.
 - **H-B NOT supported**: summary uses 41% of MSP's tokens but accuracy falls 43 points (model answers CONTINUE almost always).
 - Rule controls: RULE-RAW 66.7% (wrong on all 40 replay/reorder episodes, all unsafe); RULE-MSP 100%.
 - **Title rule → "Do AI Agents Need a New Sensor Protocol? A Comparative Study of MCP, ROS 2, Zenoh and MQTT with Portable Safety Semantics".**
+
+# Phase 4 (2026-11-27, 60 runs, 0 failures): native-message baseline
+
+Full verdict: `results/phase4-analysis/verdict.md`.
+- **Zenoh and MQTT: the custom MPCC frame is NOT needed for the benefit.** Plain JSON fields + the same in-memory check: 0 invalid (C1: 765 / 3,535 per 5 runs), useful fraction equal to C2, median p99 0.81–0.99 × C2 (MQTT 1,000/s: 1.24 ×, just inside the 1.25 limit).
+- All study receivers (phases 1–4) kept the high-water mark in memory: the study measures live rejection, not rejection after restart.

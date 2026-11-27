@@ -162,6 +162,8 @@ None. Run on 2026-11-27 with model file sha256 `48f4925de3417c3e259c5b460024ec99
 
 **Post-hoc change to the title (2026-11-27, after the run, after internal review):** the title rule selected *"Do AI Agents Need a New Sensor Protocol? A Comparative Study of MCP, ROS 2, Zenoh and MQTT with Portable Safety Semantics"*. The question is kept unchanged. The subtitle was changed to *"A Pre-Registered Comparison of Portable Safety Semantics over MQTT, Zenoh, ROS 2 and MCP"* because the original read as a ranking of the four stacks, while the study compares MSP semantics carried over them against MSP's own wire protocol. No result or decision changed.
 
+**Second post-hoc title change (2026-11-27, preprint v4, after external peer review):** the title is now *"Portable Replay and Ordering Checks for Sensor Observations over MQTT, Zenoh, ROS 2 and MCP"*, as the reviewer suggested, because the evidence concerns observation checks across middleware, not what AI agents need in general. The pre-registered question is kept in the text and its answer under the title rule is still reported. No result or decision changed.
+
 ---
 
 # Phase 4: native-message baseline (pre-registered 2026-11-27, before any phase-4 measurement; prompted by external review of preprint v3)
