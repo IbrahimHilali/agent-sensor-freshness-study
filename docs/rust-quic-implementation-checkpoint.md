@@ -44,4 +44,4 @@ Implemented in [physical-protocols PR #1](https://github.com/IbrahimHilali/physi
 
 Bugs found by running the code: a QUIC restart test broken by the five-minute deadline bound, Clippy failures, expired-ID reuse in the Python ledger, a lost final reply at the QUIC request bound, and several parser divergences between Python and Rust.
 
-Still open: independent security review, hardware safety supervision, key rotation and CRL/OCSP, backup and power-loss fault injection, coverage-guided fuzzing, benchmarks, Unix sockets and ROS 2. No hardware use is permitted.
+Still open: independent security review, hardware safety supervision, OCSP (key rotation and CRLs: see [checkpoint](key-rotation-revocation-checkpoint.md)), backup and power-loss fault injection, coverage-guided fuzzing, benchmarks, Unix sockets and ROS 2. No hardware use is permitted.
