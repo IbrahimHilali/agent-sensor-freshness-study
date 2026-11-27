@@ -159,3 +159,5 @@ One small local model, one synthetic task, one sensor; the RAW condition is a re
 
 ## Phase 3 deviations
 None. Run on 2026-11-27 with model file sha256 `48f4925de3417c3e259c5b460024ec9907458c52c9a7aab81269a4befd473e5e`, llama-cpp-python 0.3.16 (built from source, CPU, 4 threads). 120 episodes × 3 LLM conditions, all answers parsed. Results: `phase3/results.jsonl`, `phase3/report.md`.
+
+**Post-hoc change to the title (2026-11-27, after the run, after internal review):** the title rule selected *"Do AI Agents Need a New Sensor Protocol? A Comparative Study of MCP, ROS 2, Zenoh and MQTT with Portable Safety Semantics"*. The question is kept unchanged. The subtitle was changed to *"A Pre-Registered Comparison of Portable Safety Semantics over MQTT, Zenoh, ROS 2 and MCP"* because the original read as a ranking of the four stacks, while the study compares MSP semantics carried over them against MSP's own wire protocol. No result or decision changed.
