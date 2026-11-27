@@ -1,0 +1,1 @@
+{"rate": 1000, "sent": 10000, "delivered": 9944, "lost": 56, "not_received": 0, "stale": 5, "invalid_delivered": 0, "rejected": 153, "useful": 9939, "useful_fraction": 0.9939, "achieved_rate": 994.4, "wall_s": 13.093461292000029, "p50_us": 391.717, "p99_us": 1340.731, "p999_us": 5787.226, "samples": 9944}
