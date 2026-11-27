@@ -1,0 +1,489 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\title{Model Sensor Protocol: Building Authenticated, Replay-Safe\\
+Sensor and Command Channels Between AI Agents and Machines\\[4pt]
+\large An experience report with first measurements}
+
+\author{Ibrahim Hilali\\
+\small Independent research\\
+\small \url{https://github.com/IbrahimHilali}}
+
+\date{27 November 2026 \quad (preprint, version 1)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Language-model agents are starting to read sensors and ask machines to move. The tools they use for this were mostly built for something else: agent protocols such as the Model Context Protocol were designed for calling software tools, and robotics middleware such as ROS~2 was designed for trusted robot networks with deterministic controllers. We set out to find what a small, purpose-built channel between an agent and a physical system actually has to guarantee, and what it costs. The result is three thin layers: MPCC, a 22-byte binary framing; MSP, a profile for typed, ordered and replay-checked sensor observations; and MRP, a profile for robot commands with exact capability grants, durable replay protection, deadlines and cancellation. We implemented all three twice, in Rust (QUIC with mutual TLS~1.3) and in Python (mutual TLS over TCP), on one shared on-disk format, and kept the two in agreement with differential tests, about 160~million coverage-guided fuzzing executions and a power-loss simulator. That work found real defects, the most instructive being that SQLite's default durability setting can roll back an acknowledged transaction after a power cut, which would let a consumed command ID be accepted twice. On a shared 4-vCPU virtual machine, framing costs 10--37\,ns per frame in Rust, while one durable command costs about 1\,ms and a status round trip over QUIC about 0.33\,ms at the median. The bottleneck is storage, not encoding. We also connected the system to real ROS~2 Jazzy and Humble and describe a software safety supervisor that keeps the stop path independent of the command ledger. We make no comparative performance claim, the system has not had an independent security review, and nothing has been tested on real hardware. We state these limits plainly and list the experiments that would settle them.
+\end{abstract}
+
+\section{Introduction}
+
+Ask a language model to ``check whether the conveyor is jammed and stop it if so'' and two quite different problems appear at once. The first is perception: the model needs recent readings that it can trust, with units, timestamps and some idea of where they came from. The second is authority: the request to stop has to reach the machine, exactly once, from someone who is allowed to send it, and it must not depend on the model behaving well.
+
+Neither problem is new. Robotics middleware has moved sensor data around for years, and the security community has long understood authentication, least privilege and replay. What is new is the client. An agent is a fast-changing piece of software that composes actions from natural language, is often run by a third party, and is hard to reason about formally. Recent work has shown that language models can plan useful robot behaviour~\cite{ahn2022saycan,brohan2023rt2}, and agent integration protocols such as the Model Context Protocol (MCP)~\cite{mcp2025} have made it easy to hand models new tools. That makes the question of \emph{how} an agent should be connected to a machine a practical one.
+
+This paper reports on our attempt to answer it by building something small and testing it hard. We call the result the Model Sensor Protocol (MSP), although it is really three layers:
+
+\begin{itemize}
+  \item \textbf{MPCC}, a minimal binary framing with a fixed 22-byte header;
+  \item \textbf{MSP}, a profile for sensor observations that are typed, ordered per stream, checked against replay and persisted before they count;
+  \item \textbf{MRP}, a profile for robot commands with exact grants, durable replay protection, deadlines, cancellation and a stop path that bypasses the command queue.
+\end{itemize}
+
+We began with a much more ambitious idea: a new binary wire protocol that would be faster than existing options. We dropped that early. Binary framing is not a research contribution, and claims of speed against mature middleware like DDS or Zenoh are easy to make and hard to make fairly. What we found more interesting, and more useful, was the set of small guarantees that become important once the client is an agent: identity that never comes from the payload, replay protection that survives power loss, a stop command that nothing can block, and two independent implementations that agree on every byte they accept.
+
+Our contributions are:
+
+\begin{enumerate}
+  \item A layered design that separates framing, sensing and actuation, and keeps the agent off the safety path (Section~\ref{sec:design}).
+  \item Two implementations, Rust and Python, sharing one SQLite format and one set of conformance fixtures, and the testing approach that kept them equal: differential testing, coverage-guided fuzzing and crash and power-loss injection (Section~\ref{sec:impl}).
+  \item An account of the defects that testing and an internal security review found, several of which we think generalise to anyone building durable command channels (Sections~\ref{sec:faults} and~\ref{sec:review}).
+  \item First measurements of where time goes, which point to storage rather than encoding as the cost that matters (Section~\ref{sec:eval}).
+  \item A frank list of what is not yet known, and the experiments that would close each gap (Section~\ref{sec:limits}).
+\end{enumerate}
+
+All code, fixtures, raw benchmark data and design records are public in two repositories~\cite{repo-impl,repo-research}.
+
+\section{Background and related work}
+\label{sec:related}
+
+\paragraph{Agent integration protocols.} MCP~\cite{mcp2025} connects language-model applications to tools and data sources using JSON-RPC over standard input/output or streamable HTTP. It supports notifications and streaming, so it would be wrong to say it cannot carry sensor data. It was not, however, designed around per-stream ordering, durable replay protection or a physical stop path, and it leaves authorisation largely to the server. We treat MCP as a reasonable way to expose summaries to an agent, and as a baseline to compare against, but we keep it off the core data and command paths.
+
+\paragraph{Robotics middleware.} ROS~2~\cite{macenski2022ros2} builds on the OMG Data Distribution Service (DDS)~\cite{omg-dds} and offers rich quality-of-service settings, discovery and a large ecosystem. Its performance has been studied in detail~\cite{maruyama2016ros2}, and SROS2~\cite{mayoral2022sros2} adds authentication and access control at the DDS layer. ROS~2 is the obvious place where a robot's own control software lives, and we do not try to replace it. Our bridge (Section~\ref{sec:ros2}) treats it as a peer.
+
+\paragraph{Publish/subscribe for devices.} MQTT~\cite{mqtt5} is the common choice for constrained IoT telemetry, with a broker and three delivery levels. Eclipse Zenoh~\cite{zenoh} unifies publish/subscribe, storage and queries and can carry ROS~2 traffic. Both are mature transports that an MSP-style semantic profile could run on top of; whether a separate transport is worth having at all is one of our open questions (Section~\ref{sec:limits}).
+
+\paragraph{Transport security.} We rely on QUIC~\cite{rfc9000} with TLS~1.3~\cite{rfc8446,rfc9001} for remote peers, X.509 certificates and certificate revocation lists~\cite{rfc5280} for identity, and Unix domain sockets with kernel-reported peer credentials for local ones. We built nothing cryptographic ourselves.
+
+\paragraph{Durability and testing.} Pillai et al.~\cite{pillai2014crash} and Zheng et al.~\cite{zheng2014torturing} showed how often applications and databases lose acknowledged data on crash or power failure, usually because of subtle assumptions about ordering and \texttt{fsync}. Our power-loss finding (Section~\ref{sec:faults}) is a small, concrete instance of the same lesson. For testing we used differential testing~\cite{mckeeman1998differential}, coverage-guided fuzzing with libFuzzer through cargo-fuzz~\cite{libfuzzer} and Atheris~\cite{atheris}, and property-based testing with Hypothesis~\cite{maciver2019hypothesis}.
+
+\paragraph{Design principles.} Two old ideas shaped the command path more than anything else: least privilege and fail-safe defaults~\cite{saltzer1975protection}, and the confused deputy problem~\cite{hardy1988confused}, which turned out to describe our most interesting bridge bug exactly.
+
+\section{Design}
+\label{sec:design}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=6mm and 8mm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=8mm, inner sep=4pt},
+  safe/.style={box, fill=red!8},
+  core/.style={box, fill=blue!6},
+  ext/.style={box, fill=gray!10},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  darr/.style={-{Stealth[length=2mm]}, thick, dashed}
+]
+\node[ext] (agent) {AI agent\\\footnotesize(untrusted logic)};
+\node[ext, below=of agent] (sensor) {Sensor\\\footnotesize(mTLS client)};
+\node[core, right=12mm of agent] (mrp) {MRP lifecycle\\\footnotesize grants, ledger,\\\footnotesize deadlines};
+\node[core, right=12mm of sensor] (msp) {MSP receiver\\\footnotesize grants, sequence,\\\footnotesize timestamp, persist};
+\node[box, right=10mm of mrp, fill=yellow!12] (store) {SQLite stores\\\footnotesize\texttt{synchronous=EXTRA}};
+\node[safe, above=of store] (sup) {Safety supervisor\\\footnotesize latched stop, envelope,\\\footnotesize watchdog, interlocks};
+\node[safe, right=10mm of sup] (dev) {Actuator\\\footnotesize(simulated)};
+\node[ext, right=10mm of msp] (ros) {ROS 2 bridge\\\footnotesize(optional)};
+
+\begin{scope}[on background layer]
+\node[draw, dashed, gray, rounded corners, fit=(mrp)(msp), inner sep=5pt, label={[font=\footnotesize, gray]below:MPCC over QUIC/TLS 1.3, TLS/TCP or Unix socket}] {};
+\end{scope}
+
+\draw[arr] (agent) -- node[above, font=\footnotesize]{submit} (mrp);
+\draw[arr] (sensor) -- (msp);
+\draw[arr] (mrp) -- (store);
+\draw[arr] (msp.east) -- (ros);
+\draw[arr] (msp.north east) -- (store.south west);
+\draw[arr, red!70!black] (mrp.north) |- node[pos=0.75, above, font=\footnotesize]{\texttt{stop} first} (sup.west);
+\draw[arr] (sup) -- (dev);
+\draw[darr] (dev.south) |- node[pos=0.75, below, font=\footnotesize]{feedback} (sup.south east);
+\end{tikzpicture}
+\caption{Overall structure. Identity comes from the transport, never from the payload. An authorised \texttt{stop} reaches the safety supervisor before the command ledger is consulted, so a full ledger or a duplicate ID cannot block it. Only the supervisor holds a reference to the device.}
+\label{fig:arch}
+\end{figure}
+
+Figure~\ref{fig:arch} shows the pieces. We kept to a few rules throughout.
+
+\begin{description}[style=unboxed, leftmargin=0pt]
+  \item[Identity comes from the transport.] A peer is the SHA-256 fingerprint of its verified client certificate, or \texttt{unix-uid:N} for a local socket peer. No payload field can claim an identity.
+  \item[Default deny, exact grants.] A grant names a principal, an action and a target, exactly. There are no wildcards in the reference policy.
+  \item[Acknowledged means durable.] Nothing is reported as accepted until it has survived a commit that would also survive power loss.
+  \item[Reject, don't repair.] Malformed input closes the session. Out-of-envelope motion is refused, never clamped.
+  \item[The agent is not a safety function.] Safety rules sit below the protocol, in a component that the agent cannot reach directly.
+\end{description}
+
+\subsection{MPCC framing}
+
+MPCC is deliberately boring. Each frame carries a 4-byte magic (\texttt{MPCC}), a version byte, a kind byte (observation, action request, action result, error), a 32-bit stream ID, a 64-bit sequence number and a 32-bit payload length, all big-endian, followed by at most 1\,MiB of payload. That is 22 bytes of header. Decoders reject unknown versions or kinds, short or over-long frames and trailing bytes. Canonical test vectors live in the repository and both implementations must agree on them.
+
+An earlier sketch of ours used a longer header with schema IDs, timestamps and TLV extensions. We kept timestamps and schema information in the payload instead. The header only has to get a frame to the right handler intact; meaning belongs to the profiles.
+
+\subsection{MSP: observations}
+
+An observation today is a strict JSON object with exactly four fields: \texttt{sensor}, \texttt{value} (a finite number), \texttt{unit} and \texttt{timestamp\_ms}. Duplicate keys, extra fields, booleans posing as numbers and non-UTF-8 text are all rejected, in both languages, in the same way.
+
+For each (principal, stream) pair the receiver keeps a high-water mark for sequence and timestamp. A frame must come from a publisher granted that sensor, carry a higher sequence number than any seen before and not go back in time. Gaps are allowed and counted. The mark is written to disk before the observation becomes the ``latest'' value, so a replayed or rolled-back stream is still rejected after a restart.
+
+Over QUIC, one stream may carry up to 256 frames back to back. Each frame is still checked and persisted on its own, and a bad frame closes the connection. We added batching after measuring (Section~\ref{sec:eval}): with one frame per stream, every observation waited for new stream credit.
+
+\subsection{MRP: commands}
+
+A command has a lifecycle: \texttt{accepted} $\rightarrow$ \texttt{running} $\rightarrow$ \texttt{succeeded} or \texttt{failed}, with \texttt{cancelled} and \texttt{expired} reachable from any non-terminal state. Terminal states never change. Remote peers can \texttt{submit}, ask for \texttt{status} or \texttt{cancel}; only the local executor moves a command to running or to a result.
+
+Every command is keyed by (principal, command ID). The replay claim and the lifecycle state are one database row, written in one transaction. Deadlines must be in the future and at most five minutes ahead. Accepted IDs are kept forever as tombstones, so an expired ID cannot be reused; when the ledger is full, it refuses rather than evicting. A peer can see or cancel only its own commands. Another peer's command looks exactly like a missing one.
+
+After a restart, \texttt{accepted} stays accepted, \texttt{running} becomes \texttt{failed} because the outcome is unknown, and anything past its deadline becomes \texttt{expired}. We never report success we cannot prove.
+
+\subsection{Clock rollback}
+
+Replay protection that depends on time can be defeated by moving the clock backwards. Both the command ledger and the credential store keep a clock high-water mark and refuse requests whose time is earlier. A subtle point came up when we tried to make reads cheaper. Originally every request persisted the mark, which meant every status read paid for an \texttt{fsync}. We changed this so the mark is persisted only with state changes, while an in-process mark guards reads between writes. The argument for why this is still safe is short: every persisted state was written together with a mark at least as new as the time it used, and a read that changes nothing reports only state already covered by such a mark. The fuzzing oracle for the ledger now tracks both marks separately, and an earlier, stricter oracle was one of the bugs found in review (SR-09, Section~\ref{sec:review}).
+
+\subsection{Keys, rotation and revocation}
+
+Revocation is durable and shared between the two implementations, and it takes effect on the next request, including on connections that are already open. Keys can be rotated without downtime: a new certificate joins its predecessor's principal, both work during a bounded grace period, and then the old one is retired. Grants, command ownership and stream state follow the principal rather than the key. X.509 CRLs are checked at the handshake, and server credentials can be reloaded without dropping sessions.
+
+\subsection{Transports}
+
+Remote peers use QUIC (Quinn and rustls in Rust) or TLS~1.3 over TCP (Python's \texttt{ssl}), always with mutual authentication, a fixed ALPN value and 0-RTT disabled. Listeners bind to loopback unless an operator supplies an explicit CIDR allowlist; non-loopback QUIC then requires Retry address validation and disables connection migration. Local peers use a Unix domain socket with mode \texttt{0600} in an owner-only directory, and identity comes from \texttt{SO\_PEERCRED} checked against an allowlist of user IDs. The same MSP and MRP semantics run over all three.
+
+\subsection{The safety supervisor}
+\label{sec:safety}
+
+The supervisor is the only component that holds a device reference. It starts in a latched stop and needs an explicit, audited operator reset, which it refuses unless the heartbeat is fresh, every interlock is closed, feedback is fresh and inside the motion envelope, and the device confirms it is stopped. Every trip commands a safe stop at once and stays latched. Setpoints must name each axis once, be finite, lie inside position limits and imply a speed under the limit. A watchdog trips on missing heartbeats, frozen or malformed feedback, device faults, envelope violations, following error and unconfirmed stops. It uses only monotonic time.
+
+The emergency stop never takes the motion lock and never waits for the ledger. If a setpoint is in flight, the supervisor commands a second safe stop after it returns, so the stop is always the last thing the device hears. In the protocol servers, an authorised \texttt{stop} goes to the supervisor before the ledger runs, so a full ledger, a duplicate ID, an expired deadline or a clock problem cannot block it.
+
+We are careful about what this is. It is defence in depth in a general-purpose process. It can hang or be killed, and it provides no real-time guarantee and no ISO~13849~\cite{iso13849} performance level or IEC~61508~\cite{iec61508} safety integrity level. Any real installation still needs a hardwired emergency-stop circuit~\cite{iso13850,iec60204} that removes motion power with no software in the path, and a drive-level watchdog.
+
+\subsection{The ROS 2 bridge}
+\label{sec:ros2}
+
+The bridge has two halves. Observations are republished on configured ROS~2 topics only after they pass the grant, sequence and persistence checks, with the publisher's certificate fingerprint attached. Commands published on a ROS~2 topic go through an allowlist, deadline and queue bounds, are re-serialised, and are forwarded to the authenticated lifecycle server using the bridge's own certificate.
+
+That last point is where the confused deputy lives. Every node on an unauthenticated ROS~2 graph speaks with the bridge's authority. We return to this in Section~\ref{sec:review}.
+
+\section{Implementation and testing method}
+\label{sec:impl}
+
+The Rust implementation is the one we would expect to deploy. The Python implementation is a reference: easier to read, easier to change, and useful as an oracle. Both read and write the same SQLite schemas, so one implementation can open the other's files. They share JSON conformance fixtures for frames, command envelopes and observations.
+
+\paragraph{Differential testing.} A Rust command-line tool decodes and re-encodes a frame, and Python tests compare its bytes against Python's for every fixture and for generated inputs. The same idea is applied at higher levels: one ledger file is driven alternately by both languages through a 150-step randomised run with clock rollback, and a CRL issued by OpenSSL is evaluated by both TLS stacks.
+
+\paragraph{Coverage-guided fuzzing.} Seven cargo-fuzz targets cover the frame codec, the command envelope parser, the observation parser, the stream state machine against a reference model, the command ledger against an independent specification model (with restarts, clock rollback, capacity and peer isolation), arbitrary ledger database files, and power loss at every I/O point. Together they ran about 60~million executions with no remaining finding. Four Atheris harnesses ran about 100~million executions against the Python side, and Hypothesis properties are part of the ordinary test suite. The coverage corpora are replayed through both languages on every test run, and the two must agree.
+
+\paragraph{Power-loss simulation.} A recording SQLite virtual file system logs every write, sync, truncate and delete. For a cut at each of those points we rebuild the disk image, losing, reordering or tearing (at 512-byte sectors) any writes not yet synced. The recovered ledger must equal the state after the last acknowledged operation, or after the one in flight, and must then follow the documented recovery rules. Separately, a child process is killed before every SQL statement of three workloads, and the surviving file is reopened by Python and Rust in turn with identical results.
+
+\paragraph{Verification.} Hosted continuous integration was unavailable for an administrative reason, so every result in this paper comes from local runs of the same scripts. The Python suite has 236 tests; together with the Rust suite, Clippy, release builds, lockfile checks and repeated network runs it passes on the main branch of the implementation repository at the time of writing~\cite{repo-impl}.
+
+\section{What fault injection found}
+\label{sec:faults}
+
+Three classes of defect came out of fuzzing and fault injection. The first is the one we would most like other people to hear about.
+
+\paragraph{An acknowledged commit could disappear.} SQLite's default \texttt{synchronous=FULL} in rollback-journal mode commits a transaction by deleting the journal file, but does not \texttt{fsync} the directory afterwards~\cite{sqlite-sync}. If power fails at the wrong moment, the journal can reappear on restart and the ``committed'' transaction is rolled back. The simulator reproduced three concrete effects: the clock mark moved backwards, a consumed command ID was accepted again, and a restart-recovery transition was lost. The fix is \texttt{PRAGMA synchronous=EXTRA}, which both implementations now set and then read back, failing closed if SQLite refuses. The broader lesson is that replay protection is a property of the storage configuration as much as of the schema. We think any command protocol should state in its conformance requirements that ``acknowledged'' means ``survives power loss''.
+
+\paragraph{A damaged file could crash instead of failing closed.} Atheris found that a corrupt ledger could raise an unexpected decoding error in Python. Both implementations now check integrity at open and refuse to start on unreadable files, unknown states, wrong types or out-of-range numbers.
+
+\paragraph{The two languages disagreed on edge cases.} Differential tests on damaged values showed that the Python store accepted non-ASCII digit strings, values beyond the 64-bit range, negative or fractional counters, and identity fields that were not text. Rust rejected all of these. They now fail identically. None of these was exploitable on its own, but each was a place where two correct-looking implementations meant different things, which is exactly what a protocol cannot afford.
+
+\section{Internal security review}
+\label{sec:review}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Findings of the internal (not independent) security review, 27 November 2026.}
+\label{tab:review}
+\begin{tabularx}{\linewidth}{@{}l l L l@{}}
+\toprule
+ID & Severity & Finding & Status \\
+\midrule
+SR-01 & High & Credential stores lacked \texttt{synchronous=EXTRA}; a power cut could undo an acknowledged revocation or rotation & Fixed \\
+SR-02 & Medium & One principal can fill the shared ledger with permanent tombstones and lock others out & Opt-in quota \\
+SR-03 & Medium & ROS~2 bridge let any node query or cancel any command sent with the bridge certificate, including another node's \texttt{stop} & Fixed \\
+SR-04 & Medium & After rotation, revoking the original key left the current key working & Fixed \\
+SR-05 & Low & Python loaded the CRL file in a way that let an appended CA certificate become a trust anchor & Fixed \\
+SR-06 & Low & Per-read timeouts let a peer trickle bytes and hold a connection for hours & Fixed \\
+SR-07 & Low & Malformed server reply could stop the bridge's forwarding task & Fixed \\
+SR-08 & Low & Integration regression: a test ignored a fallible revocation result & Fixed \\
+SR-09 & Low & Fuzzing oracle encoded an outdated clock rule & Fixed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+After the main features were in, we reviewed every module on the trust path against the threat model. The review was done by the implementation team with AI assistance, so it is not independent; we treat it as a way to narrow the scope for an outside reviewer. Table~\ref{tab:review} summarises the findings. No finding let an unauthenticated peer act, let a peer act outside its grants, or let a used command ID be accepted again in normal operation.
+
+Two findings are worth a closer look.
+
+\paragraph{SR-01} is the power-loss bug from Section~\ref{sec:faults}, again. The credential store had been written in parallel with the fault-injection work and never received the fix. An operator could revoke a stolen key, see success, lose power, and find the key working after restart. The lesson is that a durability rule needs enforcement, not just documentation, and we now check that every store goes through the same hardening function.
+
+\paragraph{SR-03} is a textbook confused deputy~\cite{hardy1988confused}. The bridge applied its allowlist only to \texttt{submit}. \texttt{status} and \texttt{cancel} were forwarded with the bridge's certificate for any command ID. Since every node on an unauthenticated ROS~2 graph can publish to the command topic, any node could enumerate commands and cancel a \texttt{stop} that another node had issued. The fix forwards status and cancel only for IDs the bridge itself submitted, refuses duplicate submits locally, and by default makes \texttt{stop} non-cancellable from ROS. Nodes on one graph still share one identity, so SROS2~\cite{mayoral2022sros2} is required for any shared deployment.
+
+The review also recorded observations we did not change: no protection against a forward clock jump (a far-future clock makes the ledger refuse everything until real time catches up), no global limit on connections or per-principal request rate, tombstones that never expire, and a \texttt{stop} for an unregistered target that stops every device. The last is fail-safe by design, but it means grants should be validated against registered targets.
+
+\section{Evaluation}
+\label{sec:eval}
+
+\subsection{Setup and caveats}
+
+All measurements were taken on loopback on a shared cloud virtual machine with 4 vCPUs (Intel Xeon at 2.10\,GHz), Linux 6.18, rustc 1.97.0, Python 3.13.18 and OpenSSL 3.5.9. Database figures use a fresh SQLite file on the VM's disk and include an \texttt{fsync}. Latency percentiles come from 1,000 sequential requests. Shared VMs are noisy, and we would expect variation of tens of percent, particularly at p95 and p99. These numbers say where time goes inside \emph{this} implementation. They are not capacity figures, they are not real-time bounds, and nothing here is compared against ROS~2/DDS, Zenoh or MQTT. The benchmark scripts and raw JSON-lines output are in the repository~\cite{repo-impl}.
+
+\subsection{Results}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Encoding cost per frame (median of 9 timed batches).}
+\label{tab:codec}
+\begin{tabular}{@{}r rr rr@{}}
+\toprule
+& \multicolumn{2}{c}{Rust (ns)} & \multicolumn{2}{c}{Python (ns)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Payload & encode & decode & encode & decode \\
+\midrule
+0 B & 22.6 & 10.2 & 291.5 & 774.9 \\
+64 B & 23.5 & 22.1 & 336.5 & 757.4 \\
+1 KiB & 36.6 & 31.1 & 381.6 & 846.0 \\
+64 KiB & 1{,}846.5 & 1{,}816.6 & 2{,}219.8 & 2{,}668.1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Round trips, storage and throughput on loopback. Latencies in milliseconds.}
+\label{tab:rtt}
+\begin{tabularx}{\linewidth}{@{}L rrr@{}}
+\toprule
+Measurement & p50 & p95 & p99 \\
+\midrule
+QUIC mutual-TLS handshake (Rust) & 2.70 & 3.28 & 3.60 \\
+TLS 1.3/TCP mutual-TLS handshake (Python) & 2.32 & 3.17 & 3.86 \\
+MRP submit round trip, QUIC (Rust) & 1.65 & 2.50 & 4.97 \\
+MRP submit round trip, mTLS (Python) & 1.42 & 4.78 & 6.57 \\
+MRP status round trip, QUIC (Rust) & 0.33 & 0.51 & 1.23 \\
+MRP status round trip, mTLS (Python) & 0.20 & 0.38 & 0.46 \\
+ROS~2 command to status through bridge (in-memory graph) & 0.20 & 0.33 & 4.05 \\
+Plain TCP echo, no TLS (Python), for reference & 0.024 & 0.039 & 0.060 \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Single operations}} \\
+Durable ledger submit, Rust / Python & \multicolumn{3}{r}{1.06 / 0.91 ms} \\
+Ledger status read, Rust / Python & \multicolumn{3}{r}{13.7 / 14.0 µs} \\
+Publish verified observation to ROS~2 topic & \multicolumn{3}{r}{3.9 µs} \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Observation throughput (frames per second)}} \\
+QUIC, 1 frame per stream, memory / durable & \multicolumn{3}{r}{38 / 35} \\
+QUIC, up to 256 frames per stream, memory / durable & \multicolumn{3}{r}{12{,}598 / 1{,}054} \\
+Python mTLS to ROS~2, 1 per connection, memory / durable & \multicolumn{3}{r}{300 / 186} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Tables~\ref{tab:codec} and~\ref{tab:rtt} give the results. Three things stand out.
+
+\paragraph{Encoding does not matter here.} Rust encodes or decodes a frame of up to 1\,KiB in 10 to 37\,ns, and Python in under a microsecond. Both are tiny next to a handshake or an \texttt{fsync}. We had planned to consider SIMD intrinsics or hand-written assembly for the codec if measurements justified it. They do not, at least on x86-64; we have not measured ARM64.
+
+\paragraph{Storage dominates.} A durable submit costs about a millisecond in both languages, almost all of it one \texttt{fsync}. The durable QUIC receiver tops out near 1,050 observations per second because each observation's high-water mark is persisted before the observation is accepted. Group commit would raise that number, but only by weakening what ``accepted'' means for each frame, and we have not yet decided whether that trade is acceptable.
+
+\paragraph{Measuring changed the design.} The first run of the suite exposed two bottlenecks, and fixing them changed the protocol rather than the code's speed. With one observation per QUIC stream, each frame waited for new stream credit, which arrives with the ACK delay; batching up to 256 frames per stream took throughput from 38 to 12,598 frames per second in memory and from 35 to 1,054 durably. Persisting the clock mark only with state changes took a status read from about 0.9\,ms to 14\,µs, and the status round trip at the median from 1.19 to 0.33\,ms over QUIC and from 1.20 to 0.20\,ms over mutual TLS.
+
+\subsection{Real ROS 2}
+
+We ran the bridge against real ROS~2 Jazzy (Ubuntu 24.04) and Humble (Ubuntu 22.04), both with their default FastDDS middleware, on one host. The tests drive commands from a ROS~2 node through the bridge to the authenticated lifecycle server and back, including denials and malformed input, and stream observations from a mutually authenticated sensor through the bridge to a ROS~2 subscriber, with replayed sequences filtered out. Ten of ten repeated runs passed on each distribution.
+
+This turned up two things that mocks had hidden. The bridge process ignored \texttt{SIGTERM}, the signal used by \texttt{ros2 launch}, systemd and \texttt{docker stop}: the ROS context shut down while the asynchronous side kept running with a dead node. That is now fixed. The second is not a bug but a semantic difference. DDS matches each writer and reader from both sides at slightly different moments, and with the default volatile QoS, samples published before both sides have matched are silently lost. One early test failed in about two runs of three because of it. MSP's own transports persist an accepted observation before anything else happens; DDS discovery offers no such guarantee for the first samples. A fair ROS~2 baseline has to separate cold-start discovery from steady-state delivery.
+
+\section{Limitations and open questions}
+\label{sec:limits}
+
+We would rather overstate the gaps than the results.
+
+\begin{itemize}
+  \item \textbf{No comparative evaluation.} We have not compared against ROS~2/DDS, Zenoh, MQTT or MCP under matched delivery semantics, security and topology, so we make no claim that this design is faster or better than any of them. It is quite possible that an MSP semantic profile running over an existing transport would serve users better than a separate one. We consider that a live hypothesis, not a settled question.
+  \item \textbf{No independent security review.} Our review was internal and AI-assisted. A scoping package for an external review has been prepared but not yet sent.
+  \item \textbf{No hardware.} The safety supervisor has been tested only against a simulated actuator, with 31 Python tests and 12 Rust unit tests. A 13-item checklist covering the hardwired stop circuit, stopping time and distance, drive watchdog, interlock wiring, power-loss restart and a formal risk assessment must be completed on a real device before any claim of safe operation.
+  \item \textbf{Narrow measurement conditions.} One x86-64 VM, loopback only, sequential clients, no lossy links, no concurrency, no memory measurements and no ARM64.
+  \item \textbf{Limited ROS~2 coverage.} One RMW (FastDDS), one host, no SROS2 and no typed message interfaces.
+  \item \textbf{Known residual risks.} Trusted time against forward clock jumps, global admission control, tombstone retention, OCSP, and per-process rather than per-user local identity.
+  \item \textbf{Thin semantics.} Observations are currently scalar values with a unit and a timestamp. Richer schemas, explicit time domains with uncertainty, quality flags, flow control and the adaptive ``event'' and ``hybrid'' observation modes we originally proposed are not implemented.
+\end{itemize}
+
+The next experiments follow directly from this list: a pre-registered comparison against ROS~2/DDS, Zenoh and MQTT with matched QoS and security, reporting cold start and steady state separately; the same suite on ARM64 and under concurrency and packet loss; the hardware checklist on a real actuator with a hardwired stop circuit; and an external security review.
+
+\section{Conclusion}
+
+We set out to learn what a channel between an AI agent and a machine has to guarantee. Our answer, so far, is that the hard parts are not in the bytes on the wire. They are in where identity comes from, in what ``acknowledged'' really means when the power fails, in who is allowed to cancel a stop, and in keeping the stop path out of reach of everything else. A 22-byte header is enough for framing. The rest of the effort went into making two implementations agree, into finding out that a default database setting could resurrect a used command ID, and into noticing that a helpful bridge had quietly become a confused deputy.
+
+These lessons came from building and breaking real code, not from the design documents, and several of them reversed decisions we had already written down. We hope the code, fixtures and raw data are useful to anyone working on the same problem, and we would welcome replication, criticism and especially fair comparisons that prove parts of this design unnecessary.
+
+\section*{Availability}
+\begin{itemize}
+  \item Implementation:\\ \url{https://github.com/IbrahimHilali/physical-protocols}
+  \item Research notes, design records and this paper:\\ \url{https://github.com/IbrahimHilali/model-sensor-protocol-research}
+\end{itemize}
+Benchmarks can be reproduced with \texttt{scripts/bench.sh}, and the full verification with \path{scripts/release-check.sh}. No software licence has been chosen yet.
+
+\section*{Acknowledgements and use of AI tools}
+AI coding assistants were used extensively for implementation, testing, the internal security review and drafting of this manuscript. The author designed the research direction, reviewed the work and takes full responsibility for the content.
+
+\begin{thebibliography}{99}
+\small
+
+\bibitem{ahn2022saycan}
+M.~Ahn, A.~Brohan, N.~Brown, et~al.
+\newblock Do as {I} can, not as {I} say: Grounding language in robotic affordances.
+\newblock In \emph{Conference on Robot Learning (CoRL)}, 2022.
+\newblock arXiv:2204.01691.
+
+\bibitem{brohan2023rt2}
+A.~Brohan, N.~Brown, J.~Carbajal, et~al.
+\newblock {RT-2}: Vision-language-action models transfer web knowledge to robotic control.
+\newblock arXiv:2307.15818, 2023.
+
+\bibitem{mcp2025}
+Model Context Protocol.
+\newblock Specification, revision 2025-11-25: Transports.
+\newblock \url{https://modelcontextprotocol.io/specification/2025-11-25/basic/transports}.
+
+\bibitem{macenski2022ros2}
+S.~Macenski, T.~Foote, B.~Gerkey, C.~Lalancette, and W.~Woodall.
+\newblock Robot Operating System 2: Design, architecture, and uses in the wild.
+\newblock \emph{Science Robotics}, 7(66):eabm6074, 2022.
+
+\bibitem{omg-dds}
+Object Management Group.
+\newblock Data Distribution Service ({DDS}), version 1.4, 2015.
+\newblock \url{https://www.omg.org/spec/DDS/1.4}.
+
+\bibitem{maruyama2016ros2}
+Y.~Maruyama, S.~Kato, and T.~Azumi.
+\newblock Exploring the performance of {ROS2}.
+\newblock In \emph{Proc. International Conference on Embedded Software (EMSOFT)}, 2016.
+
+\bibitem{mayoral2022sros2}
+V.~Mayoral-Vilches, R.~White, G.~Caiazza, and M.~Arguedas.
+\newblock {SROS2}: Usable cyber security tools for {ROS}~2.
+\newblock In \emph{IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}, 2022.
+
+\bibitem{mqtt5}
+OASIS.
+\newblock {MQTT} version 5.0. OASIS Standard, 2019.
+\newblock \url{https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html}.
+
+\bibitem{zenoh}
+Eclipse Foundation.
+\newblock Eclipse Zenoh.
+\newblock \url{https://zenoh.io/}.
+
+\bibitem{rfc9000}
+J.~Iyengar and M.~Thomson.
+\newblock {QUIC}: A {UDP}-based multiplexed and secure transport.
+\newblock RFC 9000, IETF, 2021.
+
+\bibitem{rfc9001}
+M.~Thomson and S.~Turner.
+\newblock Using {TLS} to secure {QUIC}.
+\newblock RFC 9001, IETF, 2021.
+
+\bibitem{rfc8446}
+E.~Rescorla.
+\newblock The Transport Layer Security ({TLS}) protocol version 1.3.
+\newblock RFC 8446, IETF, 2018.
+
+\bibitem{rfc5280}
+D.~Cooper, S.~Santesson, S.~Farrell, S.~Boeyen, R.~Housley, and W.~Polk.
+\newblock Internet {X.509} public key infrastructure certificate and certificate revocation list ({CRL}) profile.
+\newblock RFC 5280, IETF, 2008.
+
+\bibitem{pillai2014crash}
+T.~S. Pillai, V.~Chidambaram, R.~Alagappan, S.~Al-Kiswany, A.~C. Arpaci-Dusseau, and R.~H. Arpaci-Dusseau.
+\newblock All file systems are not created equal: On the complexity of crafting crash-consistent applications.
+\newblock In \emph{USENIX Symposium on Operating Systems Design and Implementation (OSDI)}, 2014.
+
+\bibitem{zheng2014torturing}
+M.~Zheng, J.~Tucek, D.~Huang, F.~Qin, M.~Lillibridge, E.~S. Yang, B.~W. Zhao, and S.~Singh.
+\newblock Torturing databases for fun and profit.
+\newblock In \emph{USENIX Symposium on Operating Systems Design and Implementation (OSDI)}, 2014.
+
+\bibitem{sqlite-sync}
+SQLite.
+\newblock Pragma statements: \texttt{synchronous}.
+\newblock \url{https://www.sqlite.org/pragma.html\#pragma_synchronous}.
+
+\bibitem{mckeeman1998differential}
+W.~M. McKeeman.
+\newblock Differential testing for software.
+\newblock \emph{Digital Technical Journal}, 10(1):100--107, 1998.
+
+\bibitem{libfuzzer}
+LLVM Project.
+\newblock {libFuzzer}: a library for coverage-guided fuzz testing.
+\newblock \url{https://llvm.org/docs/LibFuzzer.html}.
+
+\bibitem{atheris}
+Google.
+\newblock Atheris: a coverage-guided {Python} fuzzing engine.
+\newblock \url{https://github.com/google/atheris}.
+
+\bibitem{maciver2019hypothesis}
+D.~R. MacIver, Z.~Hatfield-Dodds, et~al.
+\newblock Hypothesis: A new approach to property-based testing.
+\newblock \emph{Journal of Open Source Software}, 4(43):1891, 2019.
+
+\bibitem{saltzer1975protection}
+J.~H. Saltzer and M.~D. Schroeder.
+\newblock The protection of information in computer systems.
+\newblock \emph{Proceedings of the IEEE}, 63(9):1278--1308, 1975.
+
+\bibitem{hardy1988confused}
+N.~Hardy.
+\newblock The confused deputy (or why capabilities might have been invented).
+\newblock \emph{ACM SIGOPS Operating Systems Review}, 22(4):36--38, 1988.
+
+\bibitem{iso13849}
+ISO 13849-1:2023.
+\newblock Safety of machinery: Safety-related parts of control systems, Part~1: General principles for design.
+
+\bibitem{iec61508}
+IEC 61508:2010.
+\newblock Functional safety of electrical/electronic/programmable electronic safety-related systems.
+
+\bibitem{iso13850}
+ISO 13850:2015.
+\newblock Safety of machinery: Emergency stop function, principles for design.
+
+\bibitem{iec60204}
+IEC 60204-1:2016.
+\newblock Safety of machinery: Electrical equipment of machines, Part~1: General requirements.
+
+\bibitem{repo-impl}
+I.~Hilali.
+\newblock physical-protocols: experimental {MPCC}/{MSP}/{MRP} implementation.
+\newblock \url{https://github.com/IbrahimHilali/physical-protocols}, 2026.
+
+\bibitem{repo-research}
+I.~Hilali.
+\newblock model-sensor-protocol-research: design records and evaluation plans.
+\newblock \url{https://github.com/IbrahimHilali/model-sensor-protocol-research}, 2026.
+
+\end{thebibliography}
+
+\end{document}

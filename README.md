@@ -16,7 +16,7 @@
 - [Revised roadmap](docs/roadmap.md)
 - [Internal security review 2026-11-27](docs/security/internal-security-review-2026-11-27.md) and [external review scoping package](docs/security/external-review-scoping-package.md)
 - [Native performance/security evaluation](experiments/native-optimization-plan.md)
-- [Research paper](paper/MSP_research_paper.md)
+- [Research paper](paper/MSP_research_paper.md); arXiv-ready preprint with first measurements: [paper/arxiv](paper/arxiv/msp-paper.pdf)
 - [Original exploratory MSP1 sketch](spec/MSP_v0_1_draft.md) — **not the implemented MPCC wire format**
 - [General benchmark plan](experiments/benchmark_plan.md)
 
