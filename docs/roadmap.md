@@ -1,4 +1,4 @@
-# Research and implementation roadmap — revised 2026-11-26
+# Research and implementation roadmap — revised 2026-11-27
 
 **Guiding decision:** Rust-first MPCC, established authenticated transports, domain-separated MSP/MRP profiles, measured SIMD/assembly only. See [ADR-R002](architecture-decision-2026-11-26.md).
 
@@ -13,7 +13,7 @@
 | R6 | Threat model, resource/fault injection, security regression suite | Partial: negative TLS/QUIC suite, corruption and rollback tests, coverage-guided and differential fuzzing, power-loss and process-crash injection on every durable store ([checkpoint](fault-injection-checkpoint-2026-11-26.md)); internal security review with 9 findings fixed or mitigated ([review](security/internal-security-review-2026-11-27.md)); resource exhaustion under load and independent review open |
 | R7 | Fair ROS 2/DDS, Zenoh, MQTT and relevant MCP research baselines | First internal baselines measured (codec, parsers, durable ledger, loopback mTLS/QUIC, ROS 2 bridge overhead); no ROS 2/DDS, Zenoh or MQTT comparison yet. See [benchmark checkpoint](ros2-bridge-benchmark-checkpoint-2026-11-26.md) |
 | R8 | Rust vs intrinsics vs assembly performance decision on x86-64/ARM64 | Safe-Rust codec measured on x86-64 only. Codec is not the bottleneck (durable SQLite writes dominate after QUIC MSP batching and write-only clock persistence), so no SIMD/assembly is justified now; ARM64 not measured |
-| R9 | Optional ROS 2 adapter and hardware-in-loop validation | ROS 2 bridge implemented (MSP to topics, topic commands to authenticated MRP) and tested with a mocked `rclpy`; real ROS 2 run and hardware-in-loop not done |
+| R9 | Optional ROS 2 adapter and hardware-in-loop validation | ROS 2 bridge implemented (MSP to topics, topic commands to authenticated MRP) and verified locally against real ROS 2 Jazzy and Humble (rclpy, FastDDS, bridge as its own process); a SIGTERM shutdown bug was found and fixed ([checkpoint](ros2-real-integration-checkpoint-2026-11-27.md)); SROS2, other RMWs and hardware-in-loop not done |
 | R10 | Independent replication, peer review, licensing and governance | External security review scoped and ready to send ([scoping package](security/external-review-scoping-package.md)); not yet engaged |
 
 ## Mandatory implementation sequence
