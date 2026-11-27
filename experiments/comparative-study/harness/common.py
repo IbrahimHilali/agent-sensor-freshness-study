@@ -62,6 +62,9 @@ def payload(mode, idx, value, flags, stamp):
         return head
     if mode == "raw":
         return head + RAW.pack(value)
+    if mode == "native":   # phase 4: the stack's ordinary message representation, no MPCC frame
+        return head + json.dumps({"sensor": SENSOR, "seq": idx, "t": 1_764_000_000_000 + idx,
+                                  "value": value, "unit": UNIT}).encode()
     obs = Observation(SENSOR, value, UNIT, 1_764_000_000_000 + idx)  # ms timestamps, monotone in idx
     return head + encode(Frame(OBSERVATION, STREAM_ID, idx, obs.serialize()))
 
@@ -89,12 +92,31 @@ class Pacer:
             time.sleep((delta - 200_000) / 1e9 if delta > 300_000 else 0)
 
 
+class NativeStream:
+    """Phase 4: the same acceptance rule as SensorStream, on plain message fields (in memory)."""
+
+    def __init__(self):
+        self.last_seq = None
+        self.last_t = None
+
+    def accept(self, msg):
+        if msg.get("sensor") != SENSOR or type(msg.get("seq")) is not int or type(msg.get("t")) is not int:
+            raise ProtocolError("invalid observation")
+        if self.last_seq is not None and msg["seq"] <= self.last_seq:
+            raise ProtocolError("duplicate or out-of-order observation")
+        if self.last_t is not None and msg["t"] < self.last_t:
+            raise ProtocolError("observation timestamp regression")
+        float(msg["value"])
+        self.last_seq, self.last_t = msg["seq"], msg["t"]
+
+
 class Consumer:
     """Records arrivals; applies MSP validation when mode == 'msp'."""
 
     def __init__(self, mode):
         self.mode = mode
         self.stream = SensorStream(STREAM_ID, max_gap=2**32) if mode == "msp" else None
+        self.native = NativeStream() if mode == "native" else None
         self.records = []        # (latency_ns, idx, flags, accepted)
         self.rejected = 0
         self.done = False
@@ -106,7 +128,13 @@ class Consumer:
             self.done = True
             return
         accepted = True
-        if self.stream is not None:
+        if self.native is not None:
+            try:
+                self.native.accept(json.loads(bytes(data[INSTR.size:])))
+            except (ProtocolError, ValueError, TypeError):
+                accepted = False
+                self.rejected += 1
+        elif self.stream is not None:
             try:
                 self.stream.accept(decode(bytes(data[INSTR.size:])), expected_sensor=SENSOR)
             except ProtocolError:

@@ -161,3 +161,20 @@ One small local model, one synthetic task, one sensor; the RAW condition is a re
 None. Run on 2026-11-27 with model file sha256 `48f4925de3417c3e259c5b460024ec9907458c52c9a7aab81269a4befd473e5e`, llama-cpp-python 0.3.16 (built from source, CPU, 4 threads). 120 episodes × 3 LLM conditions, all answers parsed. Results: `phase3/results.jsonl`, `phase3/report.md`.
 
 **Post-hoc change to the title (2026-11-27, after the run, after internal review):** the title rule selected *"Do AI Agents Need a New Sensor Protocol? A Comparative Study of MCP, ROS 2, Zenoh and MQTT with Portable Safety Semantics"*. The question is kept unchanged. The subtitle was changed to *"A Pre-Registered Comparison of Portable Safety Semantics over MQTT, Zenoh, ROS 2 and MCP"* because the original read as a ranking of the four stacks, while the study compares MSP semantics carried over them against MSP's own wire protocol. No result or decision changed.
+
+---
+
+# Phase 4: native-message baseline (pre-registered 2026-11-27, before any phase-4 measurement; prompted by external review of preprint v3)
+
+**Question (Q5).** Does the benefit of the semantics need MPCC framing at all, or do a few ordinary message fields plus the same receiver check give it?
+
+**Configurations** (Zenoh and MQTT, the two best C2 stacks in phase 1; settings identical to phase 1):
+- `C1-<stack>`: raw value, no validation (as phase 1)
+- `N-<stack>`: the stack's ordinary message representation, a JSON object `{sensor, seq, t, value, unit}`, no MPCC frame, validated by `NativeStream` (harness/common.py), which applies SensorStream's acceptance rule: sensor id must match, `seq` strictly increasing, integer `t` non-decreasing. In memory, like every C2 receiver.
+- `C2-<stack>`: MPCC frame + MSP observation + SensorStream (as phase 1)
+
+Workload, faults, metrics, deadline and statistics as phase 1. Rates 1,000 and 5,000/s, 5 runs per cell, interleaved in seeded random order (seed 20261130). One smoke run per N configuration at 1,000/s was made before this registration to check the code; it is not used.
+
+**Decision rule.** For each stack, the custom frame is **not needed** for the benefit if, at both rates, N delivers 0 invalid observations, N's median useful fraction is at least C2's − 0.01, and N's median p99 is at most 1.25 × C2's. Otherwise the result is "the frame contributes". Reported also: per-run p99 values for all cells, and N/C1 p99 ratios (cost of fields plus check without the frame).
+
+**Note on durability (applies to phases 1–4).** All study receivers keep the high-water mark in memory (`SensorStream` without `ObservationStateStore`). The study therefore measures live duplicate and reorder rejection, not replay rejection after a receiver restart.
