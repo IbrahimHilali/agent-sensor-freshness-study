@@ -15,6 +15,9 @@
 \usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
 \usepackage[hidelinks]{hyperref}
 \usepackage{url}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\input{figures/stats-macros.tex}
 
 \setlist{itemsep=2pt,topsep=4pt}
 \newcolumntype{L}{>{\raggedright\arraybackslash}X}
@@ -33,7 +36,7 @@ Sensor and Command Channels Between AI Agents and Machines\\[4pt]
 \maketitle
 
 \begin{abstract}
-Language-model agents are starting to read sensors and ask machines to move. The tools they use for this were mostly built for something else: agent protocols such as the Model Context Protocol were designed for calling software tools, and robotics middleware such as ROS~2 was designed for trusted robot networks with deterministic controllers. We set out to find what a small, purpose-built channel between an agent and a physical system actually has to guarantee, and what it costs. The result is three thin layers: MPCC, a 22-byte binary framing; MSP, a profile for typed, ordered and replay-checked sensor observations; and MRP, a profile for robot commands with exact capability grants, durable replay protection, deadlines and cancellation. We implemented all three twice, in Rust (QUIC with mutual TLS~1.3) and in Python (mutual TLS over TCP), on one shared on-disk format, and kept the two in agreement with differential tests, about 160~million coverage-guided fuzzing executions and a power-loss simulator. That work found real defects, the most instructive being that SQLite's default durability setting can roll back an acknowledged transaction after a power cut, which would let a consumed command ID be accepted twice. On a shared 4-vCPU virtual machine, framing costs 10--37\,ns per frame in Rust, while one durable command costs about 1\,ms and a status round trip over QUIC about 0.33\,ms at the median. The bottleneck is storage, not encoding. We also connected the system to real ROS~2 Jazzy and Humble and describe a software safety supervisor that keeps the stop path independent of the command ledger. We make no comparative performance claim, the system has not had an independent security review, and nothing has been tested on real hardware. We state these limits plainly and list the experiments that would settle them.
+Language-model agents are starting to read sensors and ask machines to move. The tools they use for this were mostly built for something else: agent protocols such as the Model Context Protocol were designed for calling software tools, and robotics middleware such as ROS~2 was designed for trusted robot networks with deterministic controllers. We set out to find what a small, purpose-built channel between an agent and a physical system actually has to guarantee, and what it costs. The result is three thin layers: MPCC, a 22-byte binary framing; MSP, a profile for typed, ordered and replay-checked sensor observations; and MRP, a profile for robot commands with exact capability grants, durable replay protection, deadlines and cancellation. We implemented all three twice, in Rust (QUIC with mutual TLS~1.3) and in Python (mutual TLS over TCP), on one shared on-disk format, and kept the two in agreement with differential tests, about 160~million coverage-guided fuzzing executions and a power-loss simulator. That work found real defects, the most instructive being that SQLite's default durability setting can roll back an acknowledged transaction after a power cut, which would let a consumed command ID be accepted twice. Across ten repeated benchmark runs on a shared 4-vCPU virtual machine, framing costs 9--33\,ns per frame in Rust, while one durable command costs about 1.3\,ms and a status round trip over QUIC about 0.37\,ms at the median, with run-to-run variation of about 5\% for most medians. The bottleneck is storage, not encoding. We also connected the system to real ROS~2 Jazzy and Humble and describe a software safety supervisor that keeps the stop path independent of the command ledger. We make no comparative performance claim, the system has not had an independent security review, and nothing has been tested on real hardware. We state these limits plainly and list the experiments that would settle them.
 \end{abstract}
 
 \section{Introduction}
@@ -58,7 +61,7 @@ Our contributions are:
   \item A layered design that separates framing, sensing and actuation, and keeps the agent off the safety path (Section~\ref{sec:design}).
   \item Two implementations, Rust and Python, sharing one SQLite format and one set of conformance fixtures, and the testing approach that kept them equal: differential testing, coverage-guided fuzzing and crash and power-loss injection (Section~\ref{sec:impl}).
   \item An account of the defects that testing and an internal security review found, several of which we think generalise to anyone building durable command channels (Sections~\ref{sec:faults} and~\ref{sec:review}).
-  \item First measurements of where time goes, which point to storage rather than encoding as the cost that matters (Section~\ref{sec:eval}).
+  \item Measurements from ten repeated runs, with confidence intervals and run-to-run variation, showing that storage rather than encoding is the cost that matters (Section~\ref{sec:eval}).
   \item A frank list of what is not yet known, and the experiments that would close each gap (Section~\ref{sec:limits}).
 \end{enumerate}
 
@@ -241,69 +244,73 @@ The review also recorded observations we did not change: no protection against a
 \section{Evaluation}
 \label{sec:eval}
 
-\subsection{Setup and caveats}
+\subsection{Setup and method}
 
-All measurements were taken on loopback on a shared cloud virtual machine with 4 vCPUs (Intel Xeon at 2.10\,GHz), Linux 6.18, rustc 1.97.0, Python 3.13.18 and OpenSSL 3.5.9. Database figures use a fresh SQLite file on the VM's disk and include an \texttt{fsync}. Latency percentiles come from 1,000 sequential requests. Shared VMs are noisy, and we would expect variation of tens of percent, particularly at p95 and p99. These numbers say where time goes inside \emph{this} implementation. They are not capacity figures, they are not real-time bounds, and nothing here is compared against ROS~2/DDS, Zenoh or MQTT. The benchmark scripts and raw JSON-lines output are in the repository~\cite{repo-impl}.
+All measurements were taken on loopback on a shared cloud virtual machine with 4 vCPUs (Intel Xeon at 2.10\,GHz), Linux 6.18, rustc 1.97.0, Python 3.13.18 and OpenSSL 3.5.9, using release builds of the implementation at commit \texttt{391ce72}. We ran the complete benchmark suite \benchruns{} times in a row on the same machine, each run starting from fresh processes, fresh certificates and fresh SQLite files. Within a run, codec figures are the median of nine timed batches after warm-up, and latency percentiles come from 1,000 sequential requests (100 for handshakes). Database figures include an \texttt{fsync} and use the production setting \texttt{synchronous=EXTRA}.
 
-\subsection{Results}
+Across runs we report the median, a 95\% confidence interval for that median from a percentile bootstrap with 10,000 resamples, the range, and the coefficient of variation (CV, the standard deviation divided by the mean). We use the median and a bootstrap rather than a mean and a $t$-interval because shared VMs produce occasional slow runs and the distributions are skewed. With \benchruns{} runs the intervals are honest about run-to-run noise on this machine, but they say nothing about other machines. The analysis script, the raw JSON lines of every run and the figure code are in the research repository~\cite{repo-research}.
+
+These numbers say where time goes inside \emph{this} implementation. They are not capacity figures or real-time bounds, and nothing here is compared against ROS~2/DDS, Zenoh or MQTT.
+
+\subsection{Where the time goes}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig-cost-ladder.pdf}
+\caption{Median cost of single operations across \benchruns{} runs, on a log scale; whiskers show the minimum and maximum run. Encoding and parsing sit three to five orders of magnitude below a durable write or a network round trip.}
+\label{fig:ladder}
+\end{figure}
+
+Figure~\ref{fig:ladder} puts every kind of operation on one logarithmic axis, and it carries the main result of the evaluation. Encoding a frame of up to 1\,KiB takes 9 to 33\,ns in Rust and 0.26 to 0.73\,\textmu s in Python. Parsing a full observation or command envelope in Rust takes under a microsecond. A durable command submit takes about 1.3\,ms, and a mutually authenticated handshake about 2.4\,ms. In other words, the encoding cost is roughly forty thousand times smaller than the cost of writing one command safely to disk.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.49\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/fig-codec.pdf}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}
+\centering
+\includegraphics[width=\linewidth]{figures/fig-throughput.pdf}
+\end{minipage}
+\caption{Left: frame decode time against payload size (median of \benchruns{} runs, log--log). Python's fixed interpreter overhead dominates below 1\,KiB; at 64\,KiB both are bound by copying memory. Right: QUIC observation throughput with one frame per stream and with batches of up to 256 frames per stream (median of \benchruns{} runs, log scale).}
+\label{fig:codec-tput}
+\end{figure}
+
+Figure~\ref{fig:codec-tput} (left) shows how decode cost grows with payload size. Python pays a fixed cost of about 0.6\,\textmu s per frame no matter how small it is. Rust's cost is close to zero until the payload has to be copied, and at 64\,KiB the two languages converge at around 2\,\textmu s because both are bound by memory bandwidth. We had planned to consider SIMD intrinsics or hand-written assembly for the codec if measurements justified it. They do not, at least on x86-64. We have not measured ARM64.
+
+\subsection{Latency distributions}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig-percentiles.pdf}
+\caption{p50, p95 and p99 latency of handshakes and MRP round trips. Markers show the median over \benchruns{} runs and the faint bars the range across runs. Submits carry an \texttt{fsync}; status reads do not.}
+\label{fig:pct}
+\end{figure}
+
+Figure~\ref{fig:pct} shows the tails. Two patterns are visible. First, the gap between a submit and a status read is almost exactly one durable write: about 1.7\,ms at the median over QUIC. Second, the Python mutual-TLS submit has a much longer tail than the Rust QUIC submit (p95 of 5.3\,ms against 3.0\,ms), even though its median is slightly lower. We have not isolated the cause. The Python server runs the SQLite commit on its event loop, so a slow \texttt{fsync} delays every request queued behind it, and that is our leading explanation. Status reads, which never touch the disk, have tight tails in both languages.
+
+\subsection{Run-to-run variation}
 
 \begin{table}[t]
 \centering
 \small
-\caption{Encoding cost per frame (median of 9 timed batches).}
-\label{tab:codec}
-\begin{tabular}{@{}r rr rr@{}}
-\toprule
-& \multicolumn{2}{c}{Rust (ns)} & \multicolumn{2}{c}{Python (ns)} \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}
-Payload & encode & decode & encode & decode \\
-\midrule
-0 B & 22.6 & 10.2 & 291.5 & 774.9 \\
-64 B & 23.5 & 22.1 & 336.5 & 757.4 \\
-1 KiB & 36.6 & 31.1 & 381.6 & 846.0 \\
-64 KiB & 1{,}846.5 & 1{,}816.6 & 2{,}219.8 & 2{,}668.1 \\
-\bottomrule
-\end{tabular}
+\caption{Statistics across \benchruns{} complete runs of the benchmark suite. CI: 95\% percentile-bootstrap confidence interval for the median (10,000 resamples). CV: coefficient of variation across runs.}
+\label{tab:stats}
+\input{figures/stats-table.tex}
 \end{table}
 
-\begin{table}[t]
-\centering
-\small
-\caption{Round trips, storage and throughput on loopback. Latencies in milliseconds.}
-\label{tab:rtt}
-\begin{tabularx}{\linewidth}{@{}L rrr@{}}
-\toprule
-Measurement & p50 & p95 & p99 \\
-\midrule
-QUIC mutual-TLS handshake (Rust) & 2.70 & 3.28 & 3.60 \\
-TLS 1.3/TCP mutual-TLS handshake (Python) & 2.32 & 3.17 & 3.86 \\
-MRP submit round trip, QUIC (Rust) & 1.65 & 2.50 & 4.97 \\
-MRP submit round trip, mTLS (Python) & 1.42 & 4.78 & 6.57 \\
-MRP status round trip, QUIC (Rust) & 0.33 & 0.51 & 1.23 \\
-MRP status round trip, mTLS (Python) & 0.20 & 0.38 & 0.46 \\
-ROS~2 command to status through bridge (in-memory graph) & 0.20 & 0.33 & 4.05 \\
-Plain TCP echo, no TLS (Python), for reference & 0.024 & 0.039 & 0.060 \\
-\midrule
-\multicolumn{4}{@{}l}{\emph{Single operations}} \\
-Durable ledger submit, Rust / Python & \multicolumn{3}{r}{1.06 / 0.91 ms} \\
-Ledger status read, Rust / Python & \multicolumn{3}{r}{13.7 / 14.0 µs} \\
-Publish verified observation to ROS~2 topic & \multicolumn{3}{r}{3.9 µs} \\
-\midrule
-\multicolumn{4}{@{}l}{\emph{Observation throughput (frames per second)}} \\
-QUIC, 1 frame per stream, memory / durable & \multicolumn{3}{r}{38 / 35} \\
-QUIC, up to 256 frames per stream, memory / durable & \multicolumn{3}{r}{12{,}598 / 1{,}054} \\
-Python mTLS to ROS~2, 1 per connection, memory / durable & \multicolumn{3}{r}{300 / 186} \\
-\bottomrule
-\end{tabularx}
-\end{table}
+Table~\ref{tab:stats} gives the full statistics. Most medians are stable to within a few percent: the Rust encoder varies by under 2\%, batched in-memory throughput by under 1\%, and the QUIC round-trip medians by about 5\%. The noisier figures are the ones that depend on the shared disk or on the scheduler. The ledger status read (about 13\,\textmu s) varies by 20\% between runs, and the p99 values vary by 10 to 19\%. Anyone reproducing these results on a dedicated machine should expect tighter tails, and anyone running on a busier one should expect wider ones.
 
-Tables~\ref{tab:codec} and~\ref{tab:rtt} give the results. Three things stand out.
+\subsection{What durability costs}
 
-\paragraph{Encoding does not matter here.} Rust encodes or decodes a frame of up to 1\,KiB in 10 to 37\,ns, and Python in under a microsecond. Both are tiny next to a handshake or an \texttt{fsync}. We had planned to consider SIMD intrinsics or hand-written assembly for the codec if measurements justified it. They do not, at least on x86-64; we have not measured ARM64.
+Comparing these runs with the first benchmark run, taken a day earlier on the same VM, shows the price of the power-loss fix from Section~\ref{sec:faults}. That run used SQLite's default \texttt{synchronous=FULL}. With \texttt{EXTRA}, a durable submit went from 1.06 to 1.29\,ms in Rust (about 22\% slower) and from 0.91 to 1.29\,ms in Python, and durable QUIC observation throughput fell from 1,054 to 719 per second (about 32\% lower). Operations that do not write, such as status reads, did not change. We have not run a controlled A/B test with only that one setting changed, and other commits landed in between, so we present this as a likely explanation rather than a measured effect. It is still a useful reminder that ``acknowledged means durable'' has a cost, and that the cost lands exactly on the paths that matter for replay protection.
 
-\paragraph{Storage dominates.} A durable submit costs about a millisecond in both languages, almost all of it one \texttt{fsync}. The durable QUIC receiver tops out near 1,050 observations per second because each observation's high-water mark is persisted before the observation is accepted. Group commit would raise that number, but only by weakening what ``accepted'' means for each frame, and we have not yet decided whether that trade is acceptable.
+\subsection{Measuring changed the design}
 
-\paragraph{Measuring changed the design.} The first run of the suite exposed two bottlenecks, and fixing them changed the protocol rather than the code's speed. With one observation per QUIC stream, each frame waited for new stream credit, which arrives with the ACK delay; batching up to 256 frames per stream took throughput from 38 to 12,598 frames per second in memory and from 35 to 1,054 durably. Persisting the clock mark only with state changes took a status read from about 0.9\,ms to 14\,µs, and the status round trip at the median from 1.19 to 0.33\,ms over QUIC and from 1.20 to 0.20\,ms over mutual TLS.
+The very first run of the suite exposed two bottlenecks, and fixing them changed the protocol rather than just the code. With one observation per QUIC stream, each frame waited for new stream credit, which arrives with the ACK delay. Batching up to 256 frames per stream took throughput from 37 to about 11,700 frames per second in memory, a gain of more than 300 times (Figure~\ref{fig:codec-tput}, right). Persisting the clock mark only with state changes took a status read from about 0.9\,ms to 14\,\textmu s, and the median status round trip from 1.19 to about 0.37\,ms over QUIC and from 1.20 to about 0.21\,ms over mutual TLS.
+
+\paragraph{A benchmark that stopped measuring what it claimed.} One figure from the first run is no longer meaningful, and we leave it out. The ROS~2 bridge round-trip benchmark sends \texttt{status} requests for command IDs that the bridge never submitted itself. Since the SR-03 fix, the bridge answers those locally with \texttt{unknown} instead of forwarding them, so the benchmark now measures a 7\,\textmu s local rejection rather than a 0.2\,ms round trip. The benchmark needs to submit its own commands first. We mention it because it is an easy mistake to miss: a security fix silently changed what a performance test measures.
 
 \subsection{Real ROS 2}
 

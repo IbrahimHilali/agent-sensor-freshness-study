@@ -1,0 +1,46 @@
+{"suite": "host", "name": "environment", "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz", "cpus": 4, "kernel": "6.18.44-fc-v880", "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)", "commit": "391ce72"}
+{"suite":"rust-codec","name":"encode","payload_bytes":0,"ns_per_op":20.1,"mib_per_s":1043.1}
+{"suite":"rust-codec","name":"decode","payload_bytes":0,"ns_per_op":9.0,"mib_per_s":2339.0}
+{"suite":"rust-codec","name":"encode","payload_bytes":64,"ns_per_op":21.1,"mib_per_s":3888.0}
+{"suite":"rust-codec","name":"decode","payload_bytes":64,"ns_per_op":19.8,"mib_per_s":4147.0}
+{"suite":"rust-codec","name":"encode","payload_bytes":1024,"ns_per_op":33.4,"mib_per_s":29896.6}
+{"suite":"rust-codec","name":"decode","payload_bytes":1024,"ns_per_op":31.8,"mib_per_s":31359.6}
+{"suite":"rust-codec","name":"encode","payload_bytes":65536,"ns_per_op":1978.5,"mib_per_s":31599.9}
+{"suite":"rust-codec","name":"decode","payload_bytes":65536,"ns_per_op":1707.9,"mib_per_s":36607.8}
+{"suite":"rust-quic","name":"parse_observation","ns_per_op":893.0}
+{"suite":"rust-quic","name":"parse_envelope_submit","ns_per_op":1108.3}
+{"suite":"rust-quic","name":"ledger_submit_durable_n2000","ns_per_op":1364800.1}
+{"suite":"rust-quic","name":"ledger_status_same_clock","ns_per_op":11755.7}
+{"suite":"rust-quic","name":"ledger_status_advancing_clock","ns_per_op":11615.7}
+{"suite":"rust-quic","name":"quic_mtls_handshake","samples":100,"p50_us":2460.8,"p95_us":3062.6,"p99_us":3804.1}
+{"suite":"rust-quic","name":"quic_lifecycle_submit_rtt","samples":1000,"p50_us":2114.2,"p95_us":3106.1,"p99_us":4723.7}
+{"suite":"rust-quic","name":"quic_lifecycle_status_rtt","samples":1000,"p50_us":385.7,"p95_us":577.2,"p99_us":724.9}
+{"suite":"rust-quic","name":"quic_observations_single_frame_streams","observations":400,"frames_per_stream":1,"per_s":37}
+{"suite":"rust-quic","name":"quic_observations_single_frame_streams_durable","observations":400,"frames_per_stream":1,"per_s":34}
+{"suite":"rust-quic","name":"quic_observations_memory","observations":100000,"frames_per_stream":256,"per_s":11778}
+{"suite":"rust-quic","name":"quic_observations_durable","observations":20000,"frames_per_stream":256,"per_s":711}
+{"suite": "python", "name": "environment", "python": "3.13.18", "openssl": "OpenSSL 3.5.9 29 Sep 2026"}
+{"suite": "python", "name": "codec_encode", "payload_bytes": 0, "ns_per_op": 281.0, "mib_per_s": 74.7}
+{"suite": "python", "name": "codec_decode", "payload_bytes": 0, "ns_per_op": 646.8, "mib_per_s": 32.4}
+{"suite": "python", "name": "codec_encode", "payload_bytes": 64, "ns_per_op": 280.7, "mib_per_s": 292.2}
+{"suite": "python", "name": "codec_decode", "payload_bytes": 64, "ns_per_op": 673.9, "mib_per_s": 121.7}
+{"suite": "python", "name": "codec_encode", "payload_bytes": 1024, "ns_per_op": 321.2, "mib_per_s": 3105.3}
+{"suite": "python", "name": "codec_decode", "payload_bytes": 1024, "ns_per_op": 718.4, "mib_per_s": 1388.6}
+{"suite": "python", "name": "codec_encode", "payload_bytes": 65536, "ns_per_op": 1880.6, "mib_per_s": 33244.7}
+{"suite": "python", "name": "codec_decode", "payload_bytes": 65536, "ns_per_op": 2303.8, "mib_per_s": 27138.8}
+{"suite": "python", "name": "stream_decoder_64b_frames", "frames": 50000, "frames_per_s": 1025272}
+{"suite": "python", "name": "observation_serialize", "ns_per_op": 2626.6}
+{"suite": "python", "name": "observation_parse", "ns_per_op": 7449.3}
+{"suite": "python", "name": "parse_envelope_submit", "ns_per_op": 4442.6}
+{"suite": "python", "name": "sensor_stream_accept", "ns_per_op": 8300.7}
+{"suite": "python", "name": "ledger_submit_durable_n2000", "ns_per_op": 1367072.0}
+{"suite": "python", "name": "ledger_status_same_clock", "ns_per_op": 17603.3}
+{"suite": "python", "name": "ledger_status_advancing_clock", "ns_per_op": 18312.6}
+{"suite": "python", "name": "tcp_plain_echo_rtt", "samples": 5000, "p50_us": 29.5, "p95_us": 47.9, "p99_us": 72.2}
+{"suite": "python", "name": "mtls_handshake", "samples": 100, "p50_us": 2995.2, "p95_us": 3146.4, "p99_us": 3970.0}
+{"suite": "python", "name": "mtls_lifecycle_submit_rtt", "samples": 1000, "p50_us": 2008.0, "p95_us": 5465.4, "p99_us": 7242.0}
+{"suite": "python", "name": "mtls_lifecycle_status_rtt", "samples": 1000, "p50_us": 237.9, "p95_us": 433.3, "p99_us": 667.7}
+{"suite": "python", "name": "ros2_bridge_command_to_status_rtt", "samples": 1000, "p50_us": 9.5, "p95_us": 12.8, "p99_us": 29.1}
+{"suite": "python", "name": "mtls_observations_to_ros2_memory", "observations": 500, "per_s": 245}
+{"suite": "python", "name": "ros2_bridge_msp_publish", "ns_per_op": 4238.2}
+{"suite": "python", "name": "mtls_observations_to_ros2_durable", "observations": 500, "per_s": 174}

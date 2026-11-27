@@ -10,7 +10,7 @@
 1. Create an account at https://arxiv.org/user/register using an institutional e-mail if you have one; this can make endorsement automatic.
 2. Primary category: **cs.CR** (Cryptography and Security). Cross-list to **cs.RO** (Robotics) and **cs.NI** (Networking and Internet Architecture).
 3. First-time submitters to a category usually need an **endorsement**. When you start the submission arXiv gives you an endorsement code; send it to someone who has published several papers in cs.CR or cs.RO (for example a co-author, former professor or a researcher whose work you cite) and ask them to endorse you at https://arxiv.org/auth/endorse.
-4. Upload `msp-paper.tex` only (arXiv compiles it). Licence: CC BY 4.0 is the usual choice if you want maximum reuse.
+4. Upload `msp-paper.tex` and the `figures/` folder (zip or tar them together; arXiv compiles it). Licence: CC BY 4.0 is the usual choice if you want maximum reuse.
 5. Submissions announce the next weekday after the daily cut-off (14:00 US Eastern). You get a permanent ID such as `arXiv:2612.xxxxx`.
 
 ## Step 2: peer-reviewed venue
