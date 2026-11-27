@@ -4,8 +4,15 @@ Usage:
   python3 pubsub.py sub TRANSPORT MODE RATE OUT.json [opts]
   python3 pubsub.py pub TRANSPORT MODE RATE [opts]
 TRANSPORT: mqtt | zenoh | ros2 | mpcc     MODE: raw | msp
-Options are key=value: port=, ready=PATH (subscriber touches it when subscribed).
+Options are key=value:
+  port=     subscriber's port (Zenoh, MPCC) or the broker port (MQTT)
+  ports=    publisher only: comma-separated subscriber ports for fan-out (Zenoh, MPCC)
+  subs=N    publisher only: number of subscribers to wait for (ROS 2)
+  name=     subscriber node name suffix (ROS 2)
+  tls=DIR   mutual TLS with DIR/{ca,server,client}.{pem,key} (MQTT, Zenoh, MPCC); ROS 2 uses SROS2
+  ready=PATH  subscriber touches it when subscribed
 """
+import ssl
 import asyncio
 import os
 import sys
@@ -20,6 +27,15 @@ TOPIC = "msp/bench"
 
 def opts(argv):
     return dict(a.split("=", 1) for a in argv)
+
+
+def pub_ports(o):
+    return [int(p) for p in o.get("ports", o.get("port", "")).split(",") if p]
+
+
+def tls_files(o, role):
+    d = o["tls"]
+    return os.path.join(d, "ca.pem"), os.path.join(d, f"{role}.pem"), os.path.join(d, f"{role}.key")
 
 
 def ready(o):
@@ -57,16 +73,19 @@ def finish(consumer, rate, out, t0):
 
 # ------------------------------------------------------------------ MQTT (Mosquitto, QoS 1)
 
-def mqtt_client():
+def mqtt_client(o):
     import paho.mqtt.client as mqtt
     c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     c.max_inflight_messages_set(QUEUE_BOUND)
     c.max_queued_messages_set(QUEUE_BOUND)
+    if "tls" in o:
+        ca, cert, key = tls_files(o, "client")
+        c.tls_set(ca_certs=ca, certfile=cert, keyfile=key, tls_version=ssl.PROTOCOL_TLS_CLIENT)
     return c
 
 
 def mqtt_sub(mode, rate, out, o):
-    c = mqtt_client()
+    c = mqtt_client(o)
     consumer = Consumer(mode)
     c.on_message = lambda cl, ud, msg: consumer.on_message(msg.payload)
     c.connect("127.0.0.1", int(o["port"]))
@@ -81,7 +100,7 @@ def mqtt_sub(mode, rate, out, o):
 
 
 def mqtt_pub(mode, rate, o):
-    c = mqtt_client()
+    c = mqtt_client(o)
     c.connect("127.0.0.1", int(o["port"]))
     c.loop_start()
     time.sleep(0.3)
@@ -98,12 +117,22 @@ def zenoh_session(o, listen):
     conf = zenoh.Config()
     conf.insert_json5("mode", '"peer"')
     conf.insert_json5("scouting/multicast/enabled", "false")
-    ep = f'["tcp/127.0.0.1:{o["port"]}"]'
+    proto = "tls" if "tls" in o else "tcp"
+    if "tls" in o:
+        ca, scert, skey = tls_files(o, "server")
+        _, ccert, ckey = tls_files(o, "client")
+        for k, v in (("root_ca_certificate", ca), ("listen_certificate", scert),
+                     ("listen_private_key", skey), ("connect_certificate", ccert),
+                     ("connect_private_key", ckey)):
+            conf.insert_json5(f"transport/link/tls/{k}", f'"{v}"')
+        conf.insert_json5("transport/link/tls/enable_mtls", "true")
+        conf.insert_json5("transport/link/tls/verify_name_on_connect", "true")
     if listen:
-        conf.insert_json5("listen/endpoints", ep)
+        conf.insert_json5("listen/endpoints", f'["{proto}/127.0.0.1:{o["port"]}"]')
     else:
+        eps = ",".join(f'"{proto}/127.0.0.1:{p}"' for p in pub_ports(o))
         conf.insert_json5("listen/endpoints", '["tcp/127.0.0.1:0"]')
-        conf.insert_json5("connect/endpoints", ep)
+        conf.insert_json5("connect/endpoints", f"[{eps}]")
     return zenoh.open(conf)
 
 
@@ -145,7 +174,7 @@ def ros2_sub(mode, rate, out, o):
     import rclpy
     from std_msgs.msg import UInt8MultiArray
     rclpy.init()
-    node = rclpy.create_node("msp_bench_sub")
+    node = rclpy.create_node("msp_bench_sub" + o.get("name", ""))
     consumer = Consumer(mode)
     node.create_subscription(UInt8MultiArray, TOPIC.replace("/", "_"),
                              lambda m: consumer.on_message(bytes(m.data)), ros_qos())
@@ -167,7 +196,7 @@ def ros2_pub(mode, rate, o):
     node = rclpy.create_node("msp_bench_pub")
     pub = node.create_publisher(UInt8MultiArray, TOPIC.replace("/", "_"), ros_qos())
     t0 = time.monotonic()
-    while pub.get_subscription_count() < 1 and time.monotonic() - t0 < 10:
+    while pub.get_subscription_count() < int(o.get("subs", 1)) and time.monotonic() - t0 < 20:
         time.sleep(0.05)
     time.sleep(1.0)  # let both sides finish matching (DDS matches each side separately)
 
@@ -198,8 +227,16 @@ def mpcc_sub(mode, rate, out, o):
         writer.close()
 
     async def main():
+        ctx = None
+        if "tls" in o:
+            ca, cert, key = tls_files(o, "server")
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            ctx.load_cert_chain(cert, key)
+            ctx.load_verify_locations(ca)
+            ctx.verify_mode = ssl.CERT_REQUIRED
         server = await asyncio.start_server(handle, "127.0.0.1", int(o["port"]),
-                                            limit=QUEUE_BOUND * 128)
+                                            limit=QUEUE_BOUND * 128, ssl=ctx)
         ready(o)
         t0 = time.monotonic()
         while not consumer.done and time.monotonic() - t0 < WARMUP_S + DURATION_S + 30:
@@ -211,11 +248,28 @@ def mpcc_sub(mode, rate, out, o):
 
 
 def mpcc_pub(mode, rate, o):
+    """MPCC has no broker: fan-out means one connection per subscriber, written in turn."""
     import socket
-    s = socket.create_connection(("127.0.0.1", int(o["port"])))
-    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    run_publisher(lambda b: s.sendall(len(b).to_bytes(4, "big") + b), rate, mode)
-    s.close()
+    socks = []
+    for port in pub_ports(o):
+        s = socket.create_connection(("127.0.0.1", port))
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if "tls" in o:
+            ca, cert, key = tls_files(o, "client")
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            ctx.load_cert_chain(cert, key)
+            ctx.load_verify_locations(ca)
+            s = ctx.wrap_socket(s, server_hostname="127.0.0.1")
+        socks.append(s)
+
+    def send(b):
+        frame = len(b).to_bytes(4, "big") + b
+        for s in socks:
+            s.sendall(frame)
+    run_publisher(send, rate, mode)
+    for s in socks:
+        s.close()
 
 
 SUBS = {"mqtt": mqtt_sub, "zenoh": zenoh_sub, "ros2": ros2_sub, "mpcc": mpcc_sub}
