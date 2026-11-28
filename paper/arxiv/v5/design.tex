@@ -1,0 +1,39 @@
+\section{Study design}
+\label{sec:design-study}
+
+\paragraph{Configurations.} Each configuration pairs a delivery path with a payload and a receiver:
+\begin{description}[style=unboxed, leftmargin=0pt]
+  \item[C1] an existing stack carrying a bare 8-byte value, no check;
+  \item[C1J] the same stack carrying a plain JSON object (\texttt{sensor}, \texttt{seq}, \texttt{t}, \texttt{value}, \texttt{unit}), parsed but not checked (phase~5);
+  \item[N] the same JSON object, accepted by the predicate of Section~\ref{sec:threat} (phases 4 and 5);
+  \item[C2] the same stack carrying an MPCC frame (22-byte header) with a strict-JSON MSP observation, accepted by the prototype's \texttt{SensorStream} validator;
+  \item[C3] MPCC frames over a direct loopback TCP connection with no middleware, same validator;
+  \item[D] C2 on Zenoh with the high-water mark committed to SQLite (\texttt{synchronous=EXTRA}) before each observation counts (phase~5).
+\end{description}
+The stacks are MQTT (Mosquitto 2.0.18, paho-mqtt, QoS~1), Eclipse Zenoh~1.10 (peer mode, reliable, blocking congestion control), ROS~2 Jazzy with FastDDS (reliable, keep-last 1000, in Docker with host networking) and MCP (official Python SDK 2.3.0 over stdio) in two patterns: \emph{push}, one long tool call that streams each observation as a progress notification, and \emph{pull}, a \texttt{read\_sensor} tool polled for the latest value at the sensor rate. C1 against C1J isolates the payload's cost, C1J against N the check's, N against C2 the frame's, and C2 against C3 the delivery path's. C2's validator also enforces a strict schema (exactly four fields, no duplicate keys, finite numbers) and checks the sequence before parsing the payload; N parses first and checks only the predicate, so N is slightly cheaper per message than C2 by construction.
+
+\paragraph{Workload and faults.} One deterministic synthetic stream (seeded), at 100, 1,000 and 5,000 observations per second, 10\,s after a 2\,s warm-up. The publisher injects the same faults everywhere: 1\% of observations are sent a second time and 0.5\% are swapped with their successor. Publisher and subscriber are separate Python processes on one 4-vCPU virtual machine and share one monotonic clock. Every configuration is reliable with a queue bound of 1,000.
+
+\paragraph{Phases.} Table~\ref{tab:phases} lists the five phases. Each was registered in the research repository before its measured runs, and deviations are logged there with reasons~\cite{repo-research}. Runs are interleaved in a seeded random order with fresh processes, brokers and containers each time; a run is excluded only if a process fails to produce results, and none was.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{The five pre-registered phases. Plan commits are in the research repository; their timestamps are not independently attested.}
+\label{tab:phases}
+\begin{tabularx}{\linewidth}{@{}l L L r l@{}}
+\toprule
+Phase & Question & Configurations and conditions & Runs & Plan \\
+\midrule
+1 & Do the checks pay for themselves (Q1)? Does a dedicated path help (Q2)? & C1, C2 on 5 stacks; C3; 100, 1,000, 5,000/s & 165 & \texttt{40b94fe} \\
+2 & Q2 under mutual TLS / SROS2, three subscribers, 1\% loss; cost of security (Q3) & C2 on MQTT, Zenoh, ROS~2; C3; 1,000 and 5,000/s & 160 & \texttt{60b2304} \\
+3 & Does an agent decide more safely with checked data? & 120 episodes, 3 views, 3B model & 360 & \texttt{3823df1} \\
+4 & Is the custom frame needed (Q5)? & C1, N, C2 on Zenoh, MQTT & 60 & \texttt{b363dda} \\
+5 & Is the Q1 cost stable, and what causes it? Durable receiver; full fault model; EXTRA cost; larger model & C1, C1J, N, C2 on Zenoh, MQTT in 3 sessions; D; fault classes; A/B; 7B model, 2 prompts & 250 + & \texttt{a9d1eb4} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Decision rules.} \emph{Q1} (phase~1): the checks are worth carrying on a stack if, at every rate, C2 delivers no invalid observations while C1 does, C2's median p99 is at most 1.25 times C1's, and C2's useful fraction is no more than 0.01 below C1's. \emph{Q2}: a dedicated path is supported only if C3 beats the best C2 by at least 0.02 in useful fraction or by a median p99 at most 0.8 times as large, with non-overlapping 95\% confidence intervals, at two of three rates (phase~1), or at both rates in two of three conditions against every C2 tied with the best (phase~2). \emph{Q5} (phase~4): the frame is not needed on a stack if, at both rates, N delivers no invalid observations, its useful fraction is within 0.01 of C2's, and its median p99 is at most 1.25 times C2's. \emph{Phase~5}: a Q1 verdict is \emph{stable} only if all three sessions agree; a cost is attributed to the payload or the check only if the corresponding ratio exceeds 1.25 in all three sessions.
+
+\paragraph{Statistics.} We report medians over runs. Phases 1 to 4 used a percentile bootstrap of the median (10,000 resamples); with five runs it can take only a few distinct values and its coverage is poorly defined, so phase~5 also reports distribution-free order-statistic intervals (for five runs, the range [min, max] has 93.75\% coverage; for 15 pooled runs, the 4th to 12th order statistics have 96.5\%) and percentile-bootstrap intervals for ratios of medians. The non-overlap test used in the Q2 rule is conservative. The 1.25 margin in Q1 and Q5 is a non-inferiority margin, but with five runs and intervals this wide, ``meets the margin'' means ``not shown to be worse'', not ``shown equivalent''. Phase~5 adds a variance decomposition of log p99 into between-session and within-session parts (one-way random effects).

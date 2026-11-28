@@ -205,3 +205,7 @@ Same code and machine, rollback-journal (DELETE) mode, 500 durable saves per run
 
 ## 5e. Agent task with larger models and a second prompt (`phase3/agent.py`)
 Same 120 episodes and views. Models (Docker Hub `ai/` GGUF, sha256 recorded with results): Qwen2.5-7B-Instruct Q4_K_M and Llama-3.1-8B-Instruct Q4_K_M; plus the phase-3 Qwen2.5-3B. Prompts: A (phase 3) and B (`SYSTEM_B`, an explicit step-by-step rule). Temperature 0, same parser. H-A and H-B as in phase 3, evaluated separately for each model × prompt; STOP rate per view reported. Exploratory: no title or framing decision depends on it. If a model cannot be downloaded or run, that is recorded and it is skipped.
+
+## Phase 5 deviations
+- 5e: Llama-3.1-8B-Instruct was not run. The Docker Hub registry returned `TOOMANYREQUESTS` (anonymous pull rate limit) after the Qwen2.5-7B download; per the registered rule the model was skipped and recorded. 5e therefore has one model family (Qwen2.5, 3B and 7B).
+- Title (post hoc, after phase 5): the v4 title framed the work as a question about a new protocol. Phase 5 showed the cost verdict unstable and unattributed, and the review asked for a title that names what was measured. New title: "Sequence and Freshness Checks for Sensor Observations over MQTT, Zenoh, ROS 2 and MCP: A Pre-Registered Measurement". This is a framing change only; no rule outcome depends on it.

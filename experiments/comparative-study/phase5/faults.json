@@ -1,0 +1,98 @@
+{
+ "U": {
+  "exact duplicate": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "adjacent reorder": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "timestamp regression, sequence increases": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "wrong sensor name": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "injected frame, forged high sequence": {
+   "fault_accepted": 1,
+   "genuine_after_accepted": 0,
+   "genuine_after_sent": 20
+  },
+  "replay of old frame after receiver restart": {
+   "fault_accepted": 1,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  }
+ },
+ "A": {
+  "exact duplicate": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "adjacent reorder": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "timestamp regression, sequence increases": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "wrong sensor name": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "injected frame, forged high sequence": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "replay of old frame after receiver restart": {
+   "fault_accepted": 1,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  }
+ },
+ "AD": {
+  "exact duplicate": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "adjacent reorder": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "timestamp regression, sequence increases": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "wrong sensor name": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "injected frame, forged high sequence": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  },
+  "replay of old frame after receiver restart": {
+   "fault_accepted": 0,
+   "genuine_after_accepted": 20,
+   "genuine_after_sent": 20
+  }
+ }
+}

@@ -1,0 +1,77 @@
+\section{Introduction}
+\label{sec:intro}
+
+Ask a language model to ``check whether the conveyor is jammed and stop it if so'' and two problems appear at once. The first is perception: the model needs recent readings it can trust, with units, timestamps and some idea of where they came from. The second is authority: a request to stop must come from someone allowed to send it, must not be admitted twice as the same command, and must not depend on the model behaving well. This paper is about the first problem.
+
+A sensor feed seen by an agent can be wrong in ways that have nothing to do with the sensor: a reading can arrive twice, an older reading can arrive after a newer one, and a stalled feed can look current. If the newest reading shows a person close to a machine and an older ``safe'' reading arrives after it, a consumer that trusts the last message received sees the wrong state. The standard defence is old and simple: number each observation, timestamp it at the source, and have the receiver reject anything that is not newer than what it has already accepted. Anti-replay windows in IPsec, DTLS and SRTP do this for packets~\cite{rfc4303,rfc9147,rfc3711}, and freshness counters do it in sensor networks and vehicles~\cite{perrig2002spins,autosar-secoc}.
+
+We ask a narrower question about such checks when the consumer is an agent: \emph{do they need a dedicated wire protocol, or can the same receiver-side checks ride on the middleware that agents and robots already use, and at what cost?} We built a small prototype to find out. It defines MSP, a profile for typed observations whose receiver applies three checks: the reading names the expected sensor, its sequence number is higher than any accepted before, and its source timestamp does not go backwards. We then ran one implementation of those checks, the same code in every configuration, over MQTT, Zenoh, ROS~2 and the Model Context Protocol (MCP), and compared it with our own framing over a direct TCP connection, in five pre-registered phases. A small agent decision task is reported as a secondary, exploratory result.
+
+We use ``MSP prototype'' for the whole system and ``MSP'' only for the observation profile. The prototype also contains a framing layer (MPCC), a command profile (MRP), credential handling and a software safety supervisor. Those parts are described in Appendix~\ref{app:design} because they shaped the work but are not what the study tests.
+
+Our contributions are three:
+\begin{enumerate}
+  \item \textbf{Open, pre-registered measurements} of the cost and delivery behaviour of end-to-end observation checks over four agent-facing stacks, with session replication, a payload control and a fault model that exercises every check (Sections~\ref{sec:design-study} and~\ref{sec:results}).
+  \item \textbf{A negative result for a dedicated delivery path}, together with the finding that loss recovery in the transport and the agent's interaction pattern mattered more than the checks or the framing (Section~\ref{sec:results}).
+  \item \textbf{A durability case study}: simulated power-loss injection showed that SQLite's default durability setting can undo an acknowledged write and so re-admit a used command ID, with a controlled measurement of what the fix costs (Section~\ref{sec:durability}).
+\end{enumerate}
+
+\section{Background and related work}
+\label{sec:related}
+
+\paragraph{Anti-replay and freshness mechanisms.} Rejecting duplicated and delayed messages by sequence number is established practice. IPsec ESP keeps a per-association sequence number and a sliding anti-replay window~\cite{rfc4303}; DTLS applies the same idea to datagram records~\cite{rfc6347,rfc9147}; SRTP keeps a replay list per media stream~\cite{rfc3711}. In wireless sensor networks, SPINS achieves data freshness with shared counters and authenticated broadcast~\cite{perrig2002spins}. In vehicles, AUTOSAR Secure Onboard Communication adds a freshness value and a message authentication code to each protected message~\cite{autosar-secoc}. In industrial systems, OPC~UA PubSub carries sequence numbers in its network messages and can sign and encrypt them~\cite{opcua-pubsub}, and DDS-Security adds authentication and message protection to DDS~\cite{omg-dds-security}. Table~\ref{tab:positioning} summarises where each enforces ordering. MSP's check is the strictest form of the same idea: a window of size one that rejects rather than reorders, applied end to end by the application above whatever middleware carries the message. We do not claim the mechanism as new. What this paper adds is a measurement of what that end-to-end check costs and how it behaves over the stacks agents now use.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{Where established mechanisms enforce ordering and freshness, compared with the MSP check as tested here.}
+\label{tab:positioning}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.3cm} L >{\raggedright\arraybackslash}p{1.8cm} >{\raggedright\arraybackslash}p{1.6cm} L@{}}
+\toprule
+Mechanism & Scope & Authenticated & State & Acceptance rule \\
+\midrule
+IPsec ESP~\cite{rfc4303} & per security association (hop or tunnel) & yes (ICV) & per SA & sliding window, out-of-order within window accepted \\
+DTLS 1.2/1.3~\cite{rfc6347,rfc9147} & per connection and epoch & yes & per connection & sliding window on record sequence \\
+SRTP~\cite{rfc3711} & per media stream, end to end & yes (if auth tag used) & per session & replay list on packet index \\
+SPINS / SNEP~\cite{perrig2002spins} & node to base station & yes (MAC) & shared counter & counter must advance \\
+AUTOSAR SecOC~\cite{autosar-secoc} & ECU to ECU, per message & yes (MAC) & freshness manager & freshness value must be acceptable \\
+OPC UA PubSub~\cite{opcua-pubsub} & publisher to subscriber & optional (sign/encrypt) & per writer & sequence numbers in network messages \\
+MSP check (this paper) & per stream, end to end, above middleware & only if the transport authenticates & memory or durable & strictly increasing sequence, non-decreasing source time, expected sensor; reject, never reorder \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Timeliness.} The age of information, the time since the newest delivered update was generated, is a well-studied measure of freshness~\cite{kaul2012aoi}. Our ``useful'' metric, an in-order observation delivered within a 10\,ms deadline, is a simpler, thresholded relative of it.
+
+\paragraph{Middleware.} ROS~2~\cite{macenski2022ros2} builds on DDS~\cite{omg-dds}; its performance has been studied in detail~\cite{maruyama2016ros2}, and SROS2 adds DDS-Security tooling~\cite{mayoral2022sros2}. MQTT~\cite{mqtt5} is common for IoT telemetry; Eclipse Zenoh~\cite{zenoh} unifies publish/subscribe, storage and queries. Liang et al.\ compared the throughput and latency of Zenoh, MQTT, Kafka and DDS~\cite{liang2023zenoh}. Our study differs in what it holds constant: one receiver-side check, identical in every configuration, so that differences come from the delivery path.
+
+\paragraph{Agent protocols and their security.} MCP connects language-model applications to tools and data over JSON-RPC, with a stdio and a Streamable HTTP transport~\cite{mcp2026}. Its 2026-07-28 revision deprecates the logging capability~\cite{mcp-sep2577}, which is why our push configuration uses progress notifications. MCP leaves per-stream ordering and freshness of tool results to the server and client. Security studies of MCP have so far focused on tool poisoning, credential theft and malicious servers~\cite{radosevich2025mcp}; we found no measurement of data freshness or ordering over MCP. Language models are increasingly used to plan robot behaviour~\cite{ahn2022saycan,brohan2023rt2}, which is what makes this question practical.
+
+\paragraph{Durability and testing.} Pillai et al.~\cite{pillai2014crash} and Zheng et al.~\cite{zheng2014torturing} showed how often applications and databases lose acknowledged data on crash or power failure. Our SQLite finding (Section~\ref{sec:durability}) is a small instance of the same lesson. Testing used differential testing~\cite{mckeeman1998differential}, coverage-guided fuzzing~\cite{libfuzzer,atheris} and property-based testing~\cite{maciver2019hypothesis} (Appendix~\ref{app:testing}).
+
+\section{Threat model and checks}
+\label{sec:threat}
+
+\paragraph{Fault and attacker classes.} We separate three cases, because the same check means different things in each.
+\begin{description}[style=unboxed, leftmargin=0pt]
+  \item[Accidental duplication and reordering.] A correct publisher's observations are repeated or delivered out of order by retransmission, reconnection, multipath or a bridge. No adversary is involved. This is what phases 1 to 4 inject.
+  \item[Adversarial injection and replay.] An attacker who can send to the receiver resends captured observations or forges new ones. Without message or transport authentication the receiver cannot tell them from the publisher's, and the check becomes a duplicate filter that an attacker can defeat or turn into a denial of service (Section~\ref{sec:faults5}).
+  \item[Replay across a receiver restart.] A receiver that forgets its state on restart will accept an old observation again. Only durable state prevents this.
+\end{description}
+
+\paragraph{The acceptance predicate.} For a stream $s$ with expected sensor name $n_s$, the receiver keeps the last accepted sequence number $q_s$ and source timestamp $t_s$ (initially undefined). An observation $o$ with sensor $o.n$, sequence $o.q$ and source timestamp $o.t$ is \emph{accepted} if and only if
+\[
+  o.n = n_s \;\wedge\; (q_s \text{ undefined} \;\vee\; o.q > q_s) \;\wedge\; (t_s \text{ undefined} \;\vee\; o.t \ge t_s),
+\]
+after which $q_s \leftarrow o.q$ and $t_s \leftarrow o.t$. Gaps are counted, never filled, and a rejected observation is dropped rather than reordered. This loses the out-of-order half of every swapped pair by design (0.5\% of observations in our workload); a bounded reorder buffer would recover them at the cost of latency, and we did not evaluate one. In the prototype's authenticated path the stream key is (verified certificate principal, stream ID), so identity never comes from the payload; in the study's receivers (phases 1--4), as in most deployments of these stacks, the sensor name is a payload field.
+
+\paragraph{Memory and durable state.} With durable state, $q_s$ and $t_s$ are committed to SQLite before the observation counts. All receivers in phases 1 to 4 keep state in memory; phase~5 measures a durable receiver and tests restart replay separately.
+
+\paragraph{Metrics.} Over the measured part of a run (after a 2\,s warm-up), with $N$ original observations sent:
+\begin{itemize}
+  \item an \emph{invalid delivery} is an accepted observation whose trace index is not greater than every index accepted before it (a duplicate or a late out-of-order observation);
+  \item \emph{not received} counts original observations that never reached the consumer;
+  \item a \emph{useful} observation is accepted, valid and delivered within $D = 10$\,ms of being sent; the \emph{useful fraction} is their number divided by $N$;
+  \item latency is receive time minus send time on one monotonic clock, over accepted observations; p50 and p99 are nearest-rank percentiles.
+\end{itemize}
+Because invalid deliveries are defined by the same ordering rule the check enforces, ``zero invalid deliveries with the check'' is expected by construction for duplicates and reordering. It confirms that the implementation and harness work; it is not an empirical finding about the stacks (Section~\ref{sec:validity}).

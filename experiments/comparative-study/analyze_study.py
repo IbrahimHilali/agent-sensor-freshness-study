@@ -126,6 +126,33 @@ def decide(S):
     return "\n".join(lines) + "\n", q1, q2
 
 
+def fig_loss(S, out):
+    """Share of sent observations that were NOT useful (log scale): lower is better (v5 review, Mi-07)."""
+    fig, axes = plt.subplots(1, 3, figsize=(6.2, 2.5), sharey=True)
+    names = [f"C2-{m}" for m in MIDDLEWARE] + ["C3-MPCC"]
+    for ax, rate in zip(axes, RATES):
+        y = np.arange(len(names))[::-1]
+        for i, n in enumerate(names):
+            mw = n.split("-")[1]
+            m, lo, hi = S[n][rate]["useful_fraction"]
+            v, vlo, vhi = (1 - m) * 100, (1 - hi) * 100, (1 - lo) * 100
+            ax.barh(y[i], v, color=COLOR[mw], height=0.62, left=0.1)
+            ax.errorbar([v], [y[i]], xerr=[[max(0, v - vlo)], [max(0, vhi - v)]],
+                        fmt="none", ecolor=INK, elinewidth=0.7, capsize=1.5)
+            ax.text(vhi * 1.25, y[i], f"{v:.2g}", va="center", fontsize=6.5, color=INK)
+        ax.set_xscale("log")
+        ax.set_xlim(0.1, 300)
+        ax.axvline(0.5, color=INK2, linewidth=0.6, linestyle=(0, (3, 2)))
+        ax.set_title(f"{rate:,}/s", fontsize=8.5, color=INK)
+        ax.grid(axis="x", color=GRID, linewidth=0.5)
+        ax.set_axisbelow(True)
+        ax.set_yticks(y, [LABEL[n.split("-")[1]] for n in names])
+    axes[1].set_xlabel("Observations not useful (% of sent, log scale; dashed: 0.5% rejected by design)")
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "fig-loss.pdf"))
+    plt.close(fig)
+
+
 def fig_useful(S, out):
     fig, axes = plt.subplots(1, 3, figsize=(6.2, 2.5), sharey=True)
     names = [f"C2-{m}" for m in MIDDLEWARE] + ["C3-MPCC"]
@@ -213,6 +240,7 @@ def main():
     with open(os.path.join(out, "summary.json"), "w") as f:
         json.dump({"cells": {n: {str(r): v for r, v in S[n].items()} for n in names},
                    "q1": q1, "q2": q2}, f, indent=1)
+    fig_loss(S, out)
     fig_useful(S, out)
     fig_p99(S, out)
     table(S, out)

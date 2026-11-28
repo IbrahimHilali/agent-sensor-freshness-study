@@ -1,0 +1,118 @@
+\section{Results}
+\label{sec:results}
+\label{sec:study}
+
+\subsection{Validity: the checks do what they are defined to do}
+\label{sec:validity}
+\label{sec:faults5}
+
+Unchecked receivers on MQTT, Zenoh, ROS~2 and MCP push accepted every injected duplicate and swap as real data: 14, 153 and 707 invalid deliveries per run at 100, 1,000 and 5,000/s, identical in every run. With the checks the count was zero in every C2, C3 and N run of every phase. As Section~\ref{sec:threat} explains, this is expected by construction and confirms that the implementation and the harness work. Two further facts in these data are informative. First, the unchecked counts never varied across phase-1 runs, and in phases 2 and 4 no checked receiver ever rejected more observations than were injected (at most 153 and 707; fewer when injected copies were lost). So none of the stacks produced a duplicate or reordering of its own that we could detect, including under 1\% loss and with three subscribers. Second, an unchecked MCP pull consumer accepted 33 to 158 invalid observations per run, most of them repeated reads of an unchanged value, which a consumer without sequence numbers cannot recognise.
+
+The phase 1 to 4 fault model touches only the sequence check. Phase~5 tested every check and the three threat classes separately (Table~\ref{tab:faults}). Timestamp regressions with a rising sequence number and readings that name the wrong sensor were rejected by all three receivers. The two differences are the ones the threat model predicts. An injected frame with a forged high sequence number was accepted by the unauthenticated receiver, which then rejected all 20 genuine frames that followed: the check turned into a denial of service. Over mutual TLS with a grant, the injector's frame was refused and the stream continued. An old frame replayed after a receiver restart was accepted by both in-memory receivers and rejected only with durable state. The study's receivers in phases 1 to 4 were of the unauthenticated, in-memory kind, so their checks are duplicate and reorder filters, not a defence against an attacker.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{Phase 5 fault classes. Each fault follows ten genuine frames and is followed by 20 more. U: unauthenticated, in memory, sensor identity from the payload (as in phases 1--4). A: mutual TLS with a grant binding (certificate principal, stream) to the sensor, in memory. AD: A with durable state. Cells: fault accepted? / genuine frames accepted afterwards.}
+\label{tab:faults}
+\begin{tabular}{lccc}
+\toprule
+Fault & U & A & AD \\
+\midrule
+Exact duplicate & no / 20 & no / 20 & no / 20 \\
+Adjacent reorder & no / 20 & no / 20 & no / 20 \\
+Timestamp regression, sequence increases & no / 20 & no / 20 & no / 20 \\
+Wrong sensor name & no / 20 & no / 20 & no / 20 \\
+Injected frame with forged high sequence & \textbf{yes / 0} & no / 20 & no / 20 \\
+Old frame replayed after receiver restart & \textbf{yes} / 20 & \textbf{yes} / 20 & no / 20 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cost of the checks: small, and not stable across sessions}
+\label{sec:cost}
+
+Phase~1 found that, at 5,000 observations per second, the checked configuration's median p99 exceeded 1.25 times the unchecked one on MQTT (1.77), Zenoh (1.43) and MCP push (1.97), so Q1 formally failed on those stacks; it also failed on MCP pull, whose useful fraction at 1,000/s fell from 55.32\% to 50.64\%. The obvious reading is that the Python validator causes this cost. Two later observations argued against that reading: phase~4 re-measured the same configurations and got different ratios, and in phase~4 the same checks on plain fields cost almost nothing over the unchecked baseline on Zenoh. Phase~5 therefore separated the payload from the check and repeated the measurement in three sessions (Table~\ref{tab:q1sessions}; per-configuration values in Table~\ref{tab:p5sessions}, Appendix~\ref{app:runs}).
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{The Q1 ratio (median p99 of C2 over C1) for the same configurations in five sessions. Bold: above the 1.25 limit. Phase 5 values with 95\% bootstrap intervals for the ratio are in Table~\ref{tab:p5ratios}.}
+\label{tab:q1sessions}
+\begin{tabular}{lrrrrrrl}
+\toprule
+Stack & Rate & Phase 1 & Phase 4 & Phase 5, s1 & s2 & s3 & Phase 5 verdict \\
+\midrule
+Zenoh & 1{,}000 & 1.06 & 1.05 & 1.24 & 1.22 & 0.83 & stable pass \\
+Zenoh & 5{,}000 & \textbf{1.43} & \textbf{1.28} & 0.84 & \textbf{1.45} & \textbf{1.95} & unstable \\
+MQTT & 1{,}000 & 1.18 & \textbf{1.38} & \textbf{1.61} & \textbf{1.27} & 0.91 & unstable \\
+MQTT & 5{,}000 & \textbf{1.77} & 1.16 & \textbf{2.06} & \textbf{1.29} & \textbf{2.17} & stable fail \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{Phase 5: ratios of median p99 per session, with 95\% percentile-bootstrap intervals. Payload: plain JSON parsed without a check (C1J) over a bare value (C1). Check: the same JSON with the check (N) over C1J. Frame: MPCC frame with the strict validator (C2) over N.}
+\label{tab:p5ratios}
+\setlength{\tabcolsep}{3pt}
+\input{figures/phase5-ratios.tex}
+\end{table}
+
+Three results follow. First, \textbf{the Q1 verdict is not a stable property of the stack}: under the pre-registered rule it was stable in two of four stack--rate cells (a pass for Zenoh at 1,000/s and a fail for MQTT at 5,000/s) and unstable in the other two, and between-session differences reached a factor of two. Up to half of the variance of log p99 for a configuration lay between sessions. Second, \textbf{the cost could not be attributed to the check}: the check ratio N/C1J was below 1.25 in at least two of three sessions in every cell, and was often below 1. Nor could it be attributed to the JSON payload. Third, the one cost that met the attribution rule was the frame on MQTT at 5,000/s: C2/N was 1.31 to 1.72 in all three phase-5 sessions, with intervals that include 1, while phase~4 had measured 0.99 for the same comparison. C2 differs from N in its framing, its strict schema validation and its larger payload, so this residual tail cost belongs to the prototype's validator path as a whole, not to sequence checking. In absolute terms all these differences are fractions of a millisecond at p99 (Table~\ref{tab:p5sessions}). The useful fraction was unaffected in every cell (99.43 to 99.51\%).
+
+
+
+\subsection{Delivery path: no robust advantage for a dedicated path}
+\label{sec:phase2}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig-loss.pdf}
+\caption{Phase 1: observations that were not useful (not received, rejected, or later than 10\,ms), as a percentage of those sent, on a log scale, for configurations with the checks. Median of 5 runs with 95\% bootstrap CI. About 0.5\% is lost everywhere by design: the out-of-order half of each injected swap is rejected (dashed line).}
+\label{fig:useful}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig-p99.pdf}
+\caption{Phase 1: p99 latency of accepted observations for configurations with the checks (median of 5 runs, whiskers: 95\% bootstrap CI, log scale). Dashed line: the 10\,ms deadline.}
+\label{fig:p99}
+\end{figure}
+
+C3, our framing over a direct TCP connection, had the lowest median latency in every phase-1 cell (Figures~\ref{fig:useful} and~\ref{fig:p99}; all cells in Table~\ref{tab:study}, Appendix~\ref{app:runs}). The verdict on whether that justifies a dedicated path changed as the study progressed, and we report each step. Under the literal phase-1 rule, C3 beat the best C2 on p99 at 1,000 and 5,000/s, so Q2 came out as ``justified''. That rule did not say how to break ties for ``best C2'', and ties occurred at all three rates; the literal verdict relied on taking the first tied stack in a fixed list. At 5,000/s, against Zenoh, C3's p99 ratio was 0.778 (0.329 against 0.423\,ms), which meets the 0.8 margin, but the confidence intervals overlap ([0.29, 0.54] against [0.36, 0.63]\,ms). Requiring C3 to beat every tied stack, a post-hoc sensitivity analysis, left one win in three rates. Phase~2 fixed the tie rule in advance and tested the conditions phase~1 lacked (Figure~\ref{fig:phase2}): C3 won none of them. C3 is also a single socket with no broker, discovery or fan-out, so part of its latency advantage is not doing that work. Our conclusion is that the data give no robust support for a dedicated delivery path, for the Python TCP path we tested; our Rust QUIC path was not measured.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/fig-phase2.pdf}
+\caption{Phase 2: useful fraction (top) and p99 latency (bottom, log scale; dashed: 10\,ms) for configurations with the checks, in four conditions. Median of 5 runs, 95\% bootstrap CI; with three subscribers each run counts its worst subscriber.}
+\label{fig:phase2}
+\end{figure}
+
+\subsection{Framing: the checks do not need the custom frame}
+\label{sec:phase4}
+
+Phase~4 tested the strongest rival explanation for phases 1 and 2: that a few ordinary message fields and a receiver check give the same benefit without our frame. On Zenoh and MQTT, N delivered no invalid observations in any of its 20 runs, against 765 and 3,535 per five C1 runs at the two rates; its useful fraction matched C2's to within 0.01 percentage points; and its median p99 was 0.81 to 0.99 times C2's in three cells and 1.24 times in the fourth (MQTT at 1,000/s), just inside the 1.25 margin (Table~\ref{tab:phase4}). Under the pre-registered rule, the frame was not needed on either stack. Phase~5 replicated this in 30 further N runs per stack, with zero invalid deliveries and the same useful fraction as C2. Because the intervals are wide, this shows that N was not worse than C2 by more than the margin, not that the two are equivalent. The frame's value in the prototype is elsewhere: it gives two implementations one byte-exact format to test against each other.
+
+@@PHASE4TABLE@@
+
+\subsection{Interaction pattern: latest-value polling over MCP stdio did not keep up}
+
+Polling a \texttt{read\_sensor} tool for the latest value over stdio, at the sensor rate, delivered 50 to 55\% of observations at 1,000/s and under 6\% at 5,000/s, and the data it did return were up to 100 to 150\,ms old at p99. Pushing observations as progress notifications inside one long tool call kept up to 5,000/s with 98.7 to 99.6\% useful, at a p99 of 2 to 4\,ms, roughly two to ten times that of the publish/subscribe stacks. These results concern the stdio transport and one observation per call; we did not test Streamable HTTP, batched reads or a ``since sequence $q$'' tool, which would answer a different question.
+
+\subsection{Loss, fan-out and security}
+
+These phase-2 results are descriptive and within one session; phase~5 shows that between-session variation of p99 can be as large as some of the ratios below.
+
+\paragraph{Loss.} Under 1\% random loss on loopback, the transport's loss recovery dominated tail latency. The TCP paths (MPCC, Zenoh, MQTT) showed p99 latencies of 150 to 213\,ms, consistent with TCP's 200\,ms minimum retransmission timeout on Linux. MQTT fell to 19\% and 9\% useful at the two rates, which we attribute, without having verified it, to head-of-line blocking on its single broker connection. ROS~2, whose DDS layer runs its own reliability protocol over UDP, kept 99.4\% useful at 1,000/s, clearly above the others, and 94.7\% at 5,000/s, where its interval overlaps Zenoh's; its p99 (1.7 and 29\,ms) was far below the TCP paths at both rates. Random drop on loopback with no added delay is not a real link, and DDS's reliability parameters were not tuned.
+
+\paragraph{Fan-out.} With three subscribers, MQTT, Zenoh and C3 stayed above 98.9\% useful. ROS~2 at 5,000/s fell to 76\% useful with a p99 of 126\,ms.
+
+\paragraph{Security.} Turning on mutual TLS changed Zenoh's latency ratios by at most 3\%. It raised p99 by 1.33 to 1.41 times on MQTT and on C3, and SROS2 raised ROS~2's p50 by 1.4 to 1.5 times (its p99 ratio at 5,000/s was 0.50, which reflects run-to-run noise rather than a speed-up). No stack lost useful observations to security. We read these as within-session descriptions, not stable properties.
+
+\subsection{Durable acceptance}
+\label{sec:durable}
+
+The durable receiver D, which commits the high-water mark before each observation counts, kept up at 100 observations per second (99.6\% useful, p99 1.16\,ms, five runs) but not at 1,000/s: every observation was eventually accepted, none was invalid, but the backlog grew to a median latency of 1.7\,s, so none was useful. Replay protection across restarts therefore costs a durable commit per observation in this Python implementation, which limits it to rates of a few hundred per second without batching. The prototype's Rust QUIC path batches up to 256 frames per stream and reached a median of 719 durable observations per second (Appendix~\ref{app:micro}).
+

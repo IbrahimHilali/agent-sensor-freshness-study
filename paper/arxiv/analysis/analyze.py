@@ -246,7 +246,7 @@ TABLE = [
     ("mTLS status RTT p99, Python", "python/mtls_lifecycle_status_rtt", "p99_us", "µs"),
     ("QUIC observations, batched, memory", "rust-quic/quic_observations_memory", "per_s", "obs/s"),
     ("QUIC observations, batched, durable", "rust-quic/quic_observations_durable", "per_s", "obs/s"),
-    ("Python mTLS observations, durable", "python/mtls_observations_to_ros2_durable", "per_s", "obs/s"),
+    ("Python mTLS observations via ROS 2 bridge, durable", "python/mtls_observations_to_ros2_durable", "per_s", "obs/s"),
 ]
 
 

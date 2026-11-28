@@ -1,0 +1,15 @@
+\title{Sequence and Freshness Checks for Sensor Observations over MQTT, Zenoh, ROS~2 and MCP: A Pre-Registered Measurement}
+
+\author{Ibrahim Hilali\\
+\small Independent research\\
+\small \url{https://github.com/IbrahimHilali}}
+
+\date{28 November 2026 \quad (preprint, version 5)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Language-model agents increasingly read sensor data through existing middleware. A receiver that trusts the last message can be misled by duplicated, reordered or stale readings, and the standard defence is a per-stream sequence and timestamp check. We ask whether such checks need a dedicated wire protocol or can ride on existing stacks, and at what cost. One Python implementation of the checks ran unchanged over MQTT, Zenoh, ROS~2, the Model Context Protocol (MCP) and a direct TCP path in five pre-registered phases. First, the checks removed every injected duplicate and reordering, as they must by construction, and plain message fields did as well as our custom frame. Second, their latency cost could not be separated from session-to-session variation: a pre-registered 1.25$\times$ p99 limit was met or missed by the same configuration in different sessions, and the cost was not attributable to the check itself. Third, a dedicated delivery path showed no robust advantage; transport loss recovery and the agent's polling pattern mattered more. A durability case study found that SQLite's default setting could undo acknowledged state under simulated power loss. Phase 1 to 4 receivers were unauthenticated and in memory, and all measurements come from a single host.
+\end{abstract}
+
