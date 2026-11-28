@@ -15,6 +15,9 @@
 \usepackage{url}
 \usepackage{graphicx}
 \usepackage{textcomp}
+\usepackage[round,authoryear]{natbib}
+\setcitestyle{aysep={},yysep={,}}
+\bibpunct{(}{)}{;}{a}{}{,}
 
 \graphicspath{{figures/}}
 \newcommand{\benchruns}{10}
@@ -44,7 +47,7 @@ Language-model agents increasingly read sensor data through general-purpose midd
 
 An agent that supervises a machine needs to know the machine's current state. When the state arrives as a stream of sensor readings, three things can go wrong on the way that have nothing to do with the sensor. A reading can arrive twice. An older reading can arrive after a newer one. And a feed that has stopped can look as if it is still current, because the last value is still there to read. If a proximity reading of 0.3\,m is followed by a delayed copy of an earlier 1.2\,m reading, a consumer that acts on the last message it received concludes that the person has moved away.
 
-The defence is old. Number each reading at the source, timestamp it there, and have the receiver accept a reading only if it is newer than everything accepted before. IPsec, DTLS and SRTP apply this idea to packets~\cite{rfc4303,rfc9147,rfc3711}, and freshness counters apply it in sensor networks and vehicle buses~\cite{perrig2002spins,autosar-secoc}. What is new is the consumer. Agents reach sensors through whatever middleware the deployment already uses: an MQTT broker, Zenoh, ROS~2 topics, or a tool exposed over MCP~\cite{mcp2026}. Each of these orders and retransmits messages in its own way, and none of them makes the end-to-end promise the agent needs: that the reading it is about to act on is the newest one the sensor produced.
+The defence is old. Number each reading at the source, timestamp it there, and have the receiver accept a reading only if it is newer than everything accepted before. IPsec, DTLS and SRTP apply this idea to packets,\footnote{Stephen Kent, ``IP Encapsulating Security Payload (ESP),'' RFC 4303 (IETF, 2005), \url{https://www.rfc-editor.org/rfc/rfc4303}. Eric Rescorla, Hannes Tschofenig, and Nagendra Modadugu, ``The Datagram Transport Layer Security (DTLS) Protocol Version 1.3,'' RFC 9147 (IETF, 2022), \url{https://www.rfc-editor.org/rfc/rfc9147}. Mark Baugher, David McGrew, Mats Naslund, Elisabetta Carrara, and Karl Norrman, ``The Secure Real-time Transport Protocol (SRTP),'' RFC 3711 (IETF, 2004), \url{https://www.rfc-editor.org/rfc/rfc3711}.} and freshness counters apply it in sensor networks and vehicle buses~\citep{perrig2002spins}.\footnote{AUTOSAR, \emph{Specification of Secure Onboard Communication}, AUTOSAR Classic Platform specification.} What is new is the consumer. Agents reach sensors through whatever middleware the deployment already uses: an MQTT broker, Zenoh, ROS~2 topics, or a tool exposed over MCP.\footnote{Model Context Protocol, ``Specification, Revision 2026-07-28: Changelog,'' \url{https://modelcontextprotocol.io/specification/2026-07-28/changelog}.} Each of these orders and retransmits messages in its own way, and none of them makes the end-to-end promise the agent needs: that the reading it is about to act on is the newest one the sensor produced.
 
 This paper asks two practical questions about that end-to-end check. \emph{First, does it need a dedicated wire protocol, or can it ride in ordinary message fields on the middleware already in place? Second, what does it cost?} To answer them we wrote the check once, as a small Python function with no dependence on transport, and ran the same code over MQTT, Zenoh, ROS~2 and MCP. A direct TCP path carrying our own binary frame served as the dedicated-protocol alternative. The study has five phases, each with a plan and decision rules committed to the research repository before its measured runs.
 
@@ -63,7 +66,7 @@ A small decision task with local language models is reported as exploratory (Sec
 \section{Background and related work}
 \label{sec:related}
 
-\paragraph{Anti-replay and freshness.} IPsec ESP gives each security association a sequence number and accepts packets within a sliding window, so it tolerates some reordering~\cite{rfc4303}. DTLS 1.2 and 1.3 apply the same window to records~\cite{rfc6347,rfc9147}. SRTP keeps a replay list per media stream~\cite{rfc3711}. In sensor networks, SPINS obtains data freshness from shared counters~\cite{perrig2002spins}. AUTOSAR Secure Onboard Communication attaches a freshness value and a message authentication code to protected bus messages~\cite{autosar-secoc}. OPC~UA PubSub carries sequence numbers in network messages and can sign them~\cite{opcua-pubsub}, and DDS-Security adds authentication and message protection to DDS~\cite{omg-dds-security}. Table~\ref{tab:positioning} compares where each one sits. The check studied here is the strictest member of this family: a window of one that rejects instead of reordering, applied by the consuming application above the middleware. We do not claim the mechanism as new. Our contribution is a measurement of its cost and behaviour on the stacks that agents use.
+\paragraph{Anti-replay and freshness.} IPsec ESP gives each security association a sequence number and accepts packets within a sliding window, so it tolerates some reordering.\footnote{Kent, RFC 4303.} DTLS 1.2 and 1.3 apply the same window to records.\footnote{Eric Rescorla and Nagendra Modadugu, ``Datagram Transport Layer Security Version 1.2,'' RFC 6347 (IETF, 2012), \url{https://www.rfc-editor.org/rfc/rfc6347}. Rescorla, Tschofenig, and Modadugu, RFC 9147.} SRTP keeps a replay list per media stream.\footnote{Baugher et al., RFC 3711.} In sensor networks, SPINS obtains data freshness from shared counters~\citep{perrig2002spins}. AUTOSAR Secure Onboard Communication attaches a freshness value and a message authentication code to protected bus messages.\footnote{AUTOSAR, \emph{Secure Onboard Communication}.} OPC~UA PubSub carries sequence numbers in network messages and can sign them,\footnote{IEC 62541-14, \emph{OPC Unified Architecture, Part 14: PubSub}.} and DDS-Security adds authentication and message protection to DDS.\footnote{Object Management Group, \emph{DDS Security}, version 1.1 (2018), \url{https://www.omg.org/spec/DDS-SECURITY/1.1}.} Table~\ref{tab:positioning} compares where each one sits. The check studied here is the strictest member of this family: a window of one that rejects instead of reordering, applied by the consuming application above the middleware. We do not claim the mechanism as new. Our contribution is a measurement of its cost and behaviour on the stacks that agents use.
 
 \begin{table}[t]
 \centering
@@ -74,24 +77,24 @@ A small decision task with local language models is reported as exploratory (Sec
 \toprule
 Mechanism & Scope & Authenticated & State & Acceptance rule \\
 \midrule
-IPsec ESP~\cite{rfc4303} & per security association (hop or tunnel) & yes & per association & sliding window; reordering within the window accepted \\
-DTLS 1.2/1.3~\cite{rfc6347,rfc9147} & per connection and epoch & yes & per connection & sliding window on record numbers \\
-SRTP~\cite{rfc3711} & per media stream & yes, with authentication tag & per session & replay list on packet index \\
-SPINS~\cite{perrig2002spins} & node to base station & yes & shared counter & counter must advance \\
-AUTOSAR SecOC~\cite{autosar-secoc} & electronic control unit to unit & yes & freshness manager & freshness value must be acceptable \\
-OPC UA PubSub~\cite{opcua-pubsub} & publisher to subscriber & optional & per writer & sequence numbers in network messages \\
+IPsec ESP (RFC 4303) & per security association (hop or tunnel) & yes & per association & sliding window; reordering within the window accepted \\
+DTLS 1.2/1.3 (RFC 6347, 9147) & per connection and epoch & yes & per connection & sliding window on record numbers \\
+SRTP (RFC 3711) & per media stream & yes, with authentication tag & per session & replay list on packet index \\
+SPINS \citep{perrig2002spins} & node to base station & yes & shared counter & counter must advance \\
+AUTOSAR SecOC & electronic control unit to unit & yes & freshness manager & freshness value must be acceptable \\
+OPC UA PubSub & publisher to subscriber & optional & per writer & sequence numbers in network messages \\
 This paper & per stream, application to application, above the middleware & only if the transport authenticates the sender & memory or durable & sequence strictly increasing, source time not decreasing, expected sensor; reject, never reorder \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\paragraph{Timeliness.} The age of information, the time since the newest delivered update was generated, is the standard measure of freshness for status updates~\cite{kaul2012aoi}. Our ``useful'' metric (Section~\ref{sec:metrics}) is a thresholded relative: an observation counts only if it is in order and arrives within a deadline.
+\paragraph{Timeliness.} The age of information, the time since the newest delivered update was generated, is the standard measure of freshness for status updates~\citep{kaul2012aoi}. Our ``useful'' metric (Section~\ref{sec:metrics}) is a thresholded relative: an observation counts only if it is in order and arrives within a deadline.
 
-\paragraph{Middleware.} MQTT is a broker-based publish/subscribe protocol common in IoT telemetry~\cite{mqtt5}. Eclipse Zenoh combines publish/subscribe, storage and queries~\cite{zenoh}. ROS~2~\cite{macenski2022ros2} runs on DDS~\cite{omg-dds}; its performance has been studied~\cite{maruyama2016ros2}, and SROS2 provides security tooling for it~\cite{mayoral2022sros2}. Liang et al.\ compared the throughput and latency of Zenoh, MQTT, Kafka and DDS~\cite{liang2023zenoh}. These comparisons measure the middleware. We hold one consumer-side check constant across middleware, so that differences come from the delivery path.
+\paragraph{Middleware.} MQTT is a broker-based publish/subscribe protocol common in IoT telemetry.\footnote{OASIS, \emph{MQTT Version 5.0}, OASIS Standard (2019), \url{https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html}.} Eclipse Zenoh combines publish/subscribe, storage and queries.\footnote{Eclipse Foundation, \emph{Eclipse Zenoh}, \url{https://zenoh.io/}.} ROS~2~\citep{macenski2022ros2} runs on DDS;\footnote{Object Management Group, \emph{Data Distribution Service (DDS)}, version 1.4 (2015), \url{https://www.omg.org/spec/DDS/1.4}.} its performance has been studied~\citep{maruyama2016ros2}, and SROS2 provides security tooling for it~\citep{mayoral2022sros2}. Liang et al.\ compared the throughput and latency of Zenoh, MQTT, Kafka and DDS~\citep{liang2023zenoh}. These comparisons measure the middleware. We hold one consumer-side check constant across middleware, so that differences come from the delivery path.
 
-\paragraph{Agent protocols.} MCP connects language-model applications to tools and data over JSON-RPC, with stdio and Streamable HTTP transports~\cite{mcp2026}. Its 2026-07-28 revision deprecated the logging capability~\cite{mcp-sep2577}, which is why our push configuration uses progress notifications. MCP leaves the ordering and freshness of tool results to servers and clients. Published security analyses of MCP concentrate on tool poisoning, credential theft and malicious servers~\cite{radosevich2025mcp}; we found no measurement of data freshness or ordering over it. Language models are being used to plan robot actions~\cite{ahn2022saycan,brohan2023rt2}, which is what makes the question practical.
+\paragraph{Agent protocols.} MCP connects language-model applications to tools and data over JSON-RPC, with stdio and Streamable HTTP transports.\footnote{Model Context Protocol, ``Specification, Revision 2026-07-28.''} Its 2026-07-28 revision deprecated the logging capability,\footnote{Model Context Protocol, ``SEP-2577: Deprecate Roots, Sampling and Logging,'' \url{https://modelcontextprotocol.io/seps/2577-deprecate-roots-sampling-and-logging}.} which is why our push configuration uses progress notifications. MCP leaves the ordering and freshness of tool results to servers and clients. Published security analyses of MCP concentrate on tool poisoning, credential theft and malicious servers~\citep{radosevich2025mcp}; we found no measurement of data freshness or ordering over it. Language models are being used to plan robot actions~\citep{ahn2022saycan,brohan2023rt2}, which is what makes the question practical.
 
-\paragraph{Crash consistency.} Studies of file systems and databases have repeatedly found acknowledged data lost after crashes or power failures~\cite{pillai2014crash,zheng2014torturing}. Section~\ref{sec:sqlite} reports a small instance of the same problem.
+\paragraph{Crash consistency.} Studies of file systems and databases have repeatedly found acknowledged data lost after crashes or power failures~\citep{pillai2014crash,zheng2014torturing}. Section~\ref{sec:sqlite} reports a small instance of the same problem.
 
 % =====================================================================
 \section{Threat model and the check}
@@ -174,7 +177,7 @@ Because invalid deliveries are defined by the same ordering rule that the check 
 \begin{table}[t]
 \centering
 \scriptsize
-\caption{The five phases. Each plan was committed to the research repository before its measured runs~\cite{repo-research}; commit timestamps come from the author's tooling and are not independently attested.}
+\caption{The five phases. Each plan was committed to the research repository before its measured runs (see Availability); commit timestamps come from the author's tooling and are not independently attested.}
 \label{tab:phases}
 \begin{tabularx}{\linewidth}{@{}l l L r@{}}
 \toprule
@@ -346,9 +349,9 @@ The durable receiver, and the prototype's command ledger, rest on one promise: o
 
 \paragraph{The simulator.} A recording SQLite virtual file system logs every write, sync, truncate and delete, and a test cuts the run before each logged event. The durability model is pessimistic but standard. A write is durable only after a later sync of the same file. Unsynced writes survive in any subset and may be torn at 512-byte sectors. Creating or deleting a file is durable once the directory is synced; otherwise such operations survive as an in-order prefix. After each cut, the recovered state must equal the state after the last acknowledged operation or after the one in flight. No physical power cuts were made, and the model does not cover disks that ignore sync requests.
 
-\paragraph{The failure.} Our stores used SQLite's default rollback-journal mode. In that mode, \texttt{synchronous=FULL} commits a transaction by deleting the journal file but does not sync the directory afterwards~\cite{sqlite-sync}. If power fails at the wrong moment, the deleted journal can reappear on restart, and SQLite rolls back a transaction that had been acknowledged. The behaviour is documented; what the simulator showed is its consequence for this system. It reproduced three effects: the ledger's clock high-water mark moved backwards (from 1,103,688 to 1,079,760\,ms), a consumed command ID was accepted again, and a restart-recovery transition was lost. For the observation store the same failure would re-admit an accepted sequence number, which is exactly the replay that durable state exists to stop.
+\paragraph{The failure.} Our stores used SQLite's default rollback-journal mode. In that mode, \texttt{synchronous=FULL} commits a transaction by deleting the journal file but does not sync the directory afterwards.\footnote{SQLite, ``Pragma Statements: synchronous,'' \url{https://www.sqlite.org/pragma.html\#pragma_synchronous}.} If power fails at the wrong moment, the deleted journal can reappear on restart, and SQLite rolls back a transaction that had been acknowledged. The behaviour is documented; what the simulator showed is its consequence for this system. It reproduced three effects: the ledger's clock high-water mark moved backwards (from 1,103,688 to 1,079,760\,ms), a consumed command ID was accepted again, and a restart-recovery transition was lost. For the observation store the same failure would re-admit an accepted sequence number, which is exactly the replay that durable state exists to stop.
 
-\paragraph{The fix and its cost.} \texttt{PRAGMA synchronous=EXTRA} adds a directory sync after the journal is deleted~\cite{sqlite-sync}. Both implementations now set it and read it back, and refuse to start if SQLite does not accept it; the simulator flags \texttt{FULL} and passes \texttt{EXTRA}. In a controlled comparison (same code and machine, 500 durable saves per run on a fresh database, ten runs per setting in alternating order), \texttt{EXTRA} reduced median throughput from 1,174 to 1,021 saves per second (a ratio of 0.87) and raised the median commit latency from 775 to 929\,\textmu s. A protocol that relies on durable state should therefore define ``acknowledged'' in its conformance requirements as ``survives power loss under a stated model'', and test against that model.
+\paragraph{The fix and its cost.} \texttt{PRAGMA synchronous=EXTRA} adds a directory sync after the journal is deleted.\footnote{SQLite, ``Pragma Statements: synchronous.''} Both implementations now set it and read it back, and refuse to start if SQLite does not accept it; the simulator flags \texttt{FULL} and passes \texttt{EXTRA}. In a controlled comparison (same code and machine, 500 durable saves per run on a fresh database, ten runs per setting in alternating order), \texttt{EXTRA} reduced median throughput from 1,174 to 1,021 saves per second (a ratio of 0.87) and raised the median commit latency from 775 to 929\,\textmu s. A protocol that relies on durable state should therefore define ``acknowledged'' in its conformance requirements as ``survives power loss under a stated model'', and test against that model.
 
 % =====================================================================
 \section{Discussion}
@@ -386,7 +389,7 @@ The durable receiver, and the prototype's command ledger, rest on one promise: o
 A per-stream sequence and freshness check for sensor observations is portable. Written once, it ran unchanged over MQTT, Zenoh, ROS~2 and MCP, rejected every injected duplicate and reordering, and needed nothing more than three ordinary message fields. Its latency cost was at most about 2\,ms at p99, usually under 1\,ms, and could not be separated from the variation between sessions on one machine. A dedicated delivery path did not earn its place. What mattered far more was the surrounding system: whether the agent was pushed data or polled for it, how the transport recovers from loss, whether the sender is authenticated, and whether the receiver's state survives a restart, and a power cut, under a stated model. The open questions are those this setting could not reach: real networks, several machines, native clients, and agents from other model families.
 
 \section*{Availability}
-The prototype and the study are in two repositories~\cite{repo-impl,repo-research}. \textbf{At the time of writing both repositories are private and have no software licence.} They will be made public under an open licence, with a tagged release archived under a DOI, before this work is submitted for peer review. The study's plans, deviations, raw per-run results and analysis scripts are in \path{experiments/comparative-study/}. Plans were committed before their measured runs (Table~\ref{tab:phases}). Results are at commits \texttt{ee6facd}, \texttt{d08fc24} and \texttt{75fb270} (phases 1 to 4) and \texttt{003fdc3} (phase~5), on a branch that has not yet been merged; their timestamps come from the author's tooling and are not independently attested.
+The prototype and the study are in two repositories.\footnote{Ibrahim Hilali, \emph{physical-protocols: Experimental MPCC/MSP/MRP Implementation} (software repository, 2026), \url{https://github.com/IbrahimHilali/physical-protocols}; Ibrahim Hilali, \emph{model-sensor-protocol-research: Design Records, Study Plans and Results} (software repository, 2026), \url{https://github.com/IbrahimHilali/model-sensor-protocol-research}.} \textbf{At the time of writing both repositories are private and have no software licence.} They will be made public under an open licence, with a tagged release archived under a DOI, before this work is submitted for peer review. The study's plans, deviations, raw per-run results and analysis scripts are in \path{experiments/comparative-study/}. Plans were committed before their measured runs (Table~\ref{tab:phases}). Results are at commits \texttt{ee6facd}, \texttt{d08fc24} and \texttt{75fb270} (phases 1 to 4) and \texttt{003fdc3} (phase~5), on a branch that has not yet been merged; their timestamps come from the author's tooling and are not independently attested.
 
 \section*{Conflicts of interest and funding}
 The author declares no conflicts of interest. This work received no external funding.
@@ -400,7 +403,7 @@ AI coding assistants were used extensively for implementation, testing, running 
 \section{The prototype}
 \label{app:prototype}
 
-The check comes from a research prototype~\cite{repo-impl} with four parts, implemented in Rust and Python.
+The check comes from a research prototype\footnote{Hilali, \emph{physical-protocols}.} with four parts, implemented in Rust and Python.
 
 \paragraph{MPCC framing.} Each frame has a 22-byte header: a 4-byte magic value, a version byte, a kind byte (observation, action request, action result, error), a 32-bit stream identifier, a 64-bit sequence number and a 32-bit payload length, all big-endian, followed by at most 1\,MiB of payload. Decoders reject unknown versions and kinds, truncated or oversized frames and trailing bytes. Canonical test vectors are shared by both implementations.
 
@@ -408,12 +411,12 @@ The check comes from a research prototype~\cite{repo-impl} with four parts, impl
 
 \paragraph{MRP command lifecycle.} Commands are submitted, queried and cancelled through a durable ledger that refuses reused command IDs and requests whose timestamp precedes a stored clock high-water mark. After a restart, the ledger marks running commands as failed and overdue ones as expired. A \texttt{stop} command reaches the safety supervisor before the ledger is consulted, so a full ledger or a duplicate ID cannot block it.
 
-\paragraph{Transports and supervisor.} The Rust implementation serves the lifecycle and observations over QUIC with TLS~1.3~\cite{rfc9000,rfc9001,rfc8446}; the Python implementation does the same over mutual TLS on TCP; both also offer Unix domain sockets authenticated by peer credentials. An optional bridge republishes checked observations on ROS~2 topics and passes ROS~2 commands through the authenticated lifecycle; it has been run against ROS~2 Jazzy and Humble. A software safety supervisor holds the only reference to the actuator and enforces a latched stop, an operating envelope, a watchdog and interlocks. It has been tested only against a simulated actuator.
+\paragraph{Transports and supervisor.} The Rust implementation serves the lifecycle and observations over QUIC with TLS~1.3;\footnote{Jana Iyengar and Martin Thomson, ``QUIC: A UDP-Based Multiplexed and Secure Transport,'' RFC 9000 (IETF, 2021), \url{https://www.rfc-editor.org/rfc/rfc9000}. Martin Thomson and Sean Turner, ``Using TLS to Secure QUIC,'' RFC 9001 (IETF, 2021), \url{https://www.rfc-editor.org/rfc/rfc9001}. Eric Rescorla, ``The Transport Layer Security (TLS) Protocol Version 1.3,'' RFC 8446 (IETF, 2018), \url{https://www.rfc-editor.org/rfc/rfc8446}.} the Python implementation does the same over mutual TLS on TCP; both also offer Unix domain sockets authenticated by peer credentials. An optional bridge republishes checked observations on ROS~2 topics and passes ROS~2 commands through the authenticated lifecycle; it has been run against ROS~2 Jazzy and Humble. A software safety supervisor holds the only reference to the actuator and enforces a latched stop, an operating envelope, a watchdog and interlocks. It has been tested only against a simulated actuator.
 
 \section{How the prototype was tested}
 \label{app:testing}
 
-The two implementations are held to one byte format and one storage format by shared fixtures, cross-language differential tests~\cite{mckeeman1998differential}, coverage-guided fuzzing~\cite{libfuzzer,atheris} and property-based tests~\cite{maciver2019hypothesis}. Seven cargo-fuzz targets cover the frame codec, the command envelope parser, the observation parser, the sensor stream against a reference model, the command ledger against an independent specification model, arbitrary bytes as a ledger file, and power loss at any I/O point (Section~\ref{sec:sqlite}). After about 60 million cargo-fuzz and 100 million Atheris executions, no crash or invariant violation was found in the codec, parsers or sensor stream. Besides the power-loss finding, testing found two defects in the Python implementation, both fixed. A damaged database file could make SQLite return an error message that was not valid UTF-8, which escaped as an unhandled exception instead of a corruption error. And the Python observation store accepted persisted values that the Rust store rejects, such as non-ASCII digits and sequence numbers beyond 64 bits; it now fails closed in the same cases. Testing establishes agreement on the inputs tried, not on every possible input.
+The two implementations are held to one byte format and one storage format by shared fixtures, cross-language differential tests~\citep{mckeeman1998differential}, coverage-guided fuzzing\footnote{LLVM Project, ``libFuzzer: A Library for Coverage-Guided Fuzz Testing,'' \url{https://llvm.org/docs/LibFuzzer.html}. Google, ``Atheris: A Coverage-Guided Python Fuzzing Engine,'' \url{https://github.com/google/atheris}.} and property-based tests~\citep{maciver2019hypothesis}. Seven cargo-fuzz targets cover the frame codec, the command envelope parser, the observation parser, the sensor stream against a reference model, the command ledger against an independent specification model, arbitrary bytes as a ledger file, and power loss at any I/O point (Section~\ref{sec:sqlite}). After about 60 million cargo-fuzz and 100 million Atheris executions, no crash or invariant violation was found in the codec, parsers or sensor stream. Besides the power-loss finding, testing found two defects in the Python implementation, both fixed. A damaged database file could make SQLite return an error message that was not valid UTF-8, which escaped as an unhandled exception instead of a corruption error. And the Python observation store accepted persisted values that the Rust store rejects, such as non-ASCII digits and sequence numbers beyond 64 bits; it now fails closed in the same cases. Testing establishes agreement on the inputs tried, not on every possible input.
 
 An internal security review of the trust path, made with AI assistance and therefore not independent, found that the credential store had the same SQLite durability defect, which would have let a revoked key work again after a power cut. It was fixed with the same setting.
 
@@ -469,174 +472,50 @@ Table~\ref{tab:micro} gives single-operation costs from the prototype's benchmar
 \end{table}
 
 \clearpage
-\begin{thebibliography}{99}
+\begin{thebibliography}{}
 \small
+\setlength{\itemsep}{3pt}
 
-\bibitem{ahn2022saycan}
-M.~Ahn, A.~Brohan, N.~Brown, et~al.
-\newblock Do as {I} can, not as {I} say: Grounding language in robotic affordances.
-\newblock In \emph{Conference on Robot Learning (CoRL)}, 2022.
-\newblock arXiv:2204.01691.
+\bibitem[Ahn et~al.(2022)]{ahn2022saycan}
+Ahn, Michael, Anthony Brohan, Noah Brown, et~al. 2022. ``Do As I Can, Not As I Say: Grounding Language in Robotic Affordances.'' In \emph{Proceedings of the Conference on Robot Learning (CoRL)}. arXiv:2204.01691.
 
-\bibitem{brohan2023rt2}
-A.~Brohan, N.~Brown, J.~Carbajal, et~al.
-\newblock {RT-2}: Vision-language-action models transfer web knowledge to robotic control.
-\newblock arXiv:2307.15818, 2023.
+\bibitem[Brohan et~al.(2023)]{brohan2023rt2}
+Brohan, Anthony, Noah Brown, Justice Carbajal, et~al. 2023. ``RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control.'' arXiv:2307.15818.
 
-\bibitem{mcp2026}
-Model Context Protocol.
-\newblock Specification, revision 2026-07-28 (changelog).
-\newblock \url{https://modelcontextprotocol.io/specification/2026-07-28/changelog}.
+\bibitem[Kaul et~al.(2012)]{kaul2012aoi}
+Kaul, Sanjit, Roy Yates, and Marco Gruteser. 2012. ``Real-Time Status: How Often Should One Update?'' In \emph{Proceedings of IEEE INFOCOM}, 2731--35.
 
-\bibitem{mcp-sep2577}
-Model Context Protocol.
-\newblock {SEP-2577}: Deprecate roots, sampling and logging.
-\newblock \url{https://modelcontextprotocol.io/seps/2577-deprecate-roots-sampling-and-logging}.
+\bibitem[Liang et~al.(2023)]{liang2023zenoh}
+Liang, W.-Y., Y.~Yuan, and H.-J. Lin. 2023. ``A Performance Study on the Throughput and Latency of Zenoh, MQTT, Kafka, and DDS.'' arXiv:2303.09419.
 
-\bibitem{radosevich2025mcp}
-B.~Radosevich and J.~Halloran.
-\newblock {MCP} safety audit: {LLMs} with the Model Context Protocol allow major security exploits.
-\newblock arXiv:2504.03767, 2025.
+\bibitem[Macenski et~al.(2022)]{macenski2022ros2}
+Macenski, Steven, Tully Foote, Brian Gerkey, Chris Lalancette, and William Woodall. 2022. ``Robot Operating System 2: Design, Architecture, and Uses in the Wild.'' \emph{Science Robotics} 7 (66): eabm6074.
 
-\bibitem{rfc4303}
-S.~Kent.
-\newblock {IP} Encapsulating Security Payload ({ESP}).
-\newblock RFC 4303, IETF, 2005.
+\bibitem[MacIver et~al.(2019)]{maciver2019hypothesis}
+MacIver, David R., Zac Hatfield-Dodds, et~al. 2019. ``Hypothesis: A New Approach to Property-Based Testing.'' \emph{Journal of Open Source Software} 4 (43): 1891.
 
-\bibitem{rfc6347}
-E.~Rescorla and N.~Modadugu.
-\newblock Datagram Transport Layer Security version 1.2.
-\newblock RFC 6347, IETF, 2012.
+\bibitem[Maruyama et~al.(2016)]{maruyama2016ros2}
+Maruyama, Yuya, Shinpei Kato, and Takuya Azumi. 2016. ``Exploring the Performance of ROS2.'' In \emph{Proceedings of the International Conference on Embedded Software (EMSOFT)}.
 
-\bibitem{rfc9147}
-E.~Rescorla, H.~Tschofenig, and N.~Modadugu.
-\newblock The Datagram Transport Layer Security ({DTLS}) protocol version 1.3.
-\newblock RFC 9147, IETF, 2022.
+\bibitem[Mayoral-Vilches et~al.(2022)]{mayoral2022sros2}
+Mayoral-Vilches, V\'ictor, Ruffin White, Gianluca Caiazza, and Mikael Arguedas. 2022. ``SROS2: Usable Cyber Security Tools for ROS~2.'' In \emph{Proceedings of the IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}.
 
-\bibitem{rfc3711}
-M.~Baugher, D.~McGrew, M.~Naslund, E.~Carrara, and K.~Norrman.
-\newblock The Secure Real-time Transport Protocol ({SRTP}).
-\newblock RFC 3711, IETF, 2004.
+\bibitem[McKeeman(1998)]{mckeeman1998differential}
+McKeeman, William M. 1998. ``Differential Testing for Software.'' \emph{Digital Technical Journal} 10 (1): 100--107.
 
-\bibitem{perrig2002spins}
-A.~Perrig, R.~Szewczyk, J.~D. Tygar, V.~Wen, and D.~E. Culler.
-\newblock {SPINS}: Security protocols for sensor networks.
-\newblock {\em Wireless Networks}, 8(5):521--534, 2002.
+\bibitem[Perrig et~al.(2002)]{perrig2002spins}
+Perrig, Adrian, Robert Szewczyk, J.~D. Tygar, Victor Wen, and David E. Culler. 2002. ``SPINS: Security Protocols for Sensor Networks.'' \emph{Wireless Networks} 8 (5): 521--34.
 
-\bibitem{autosar-secoc}
-AUTOSAR.
-\newblock Specification of Secure Onboard Communication.
-\newblock AUTOSAR Classic Platform specification.
+\bibitem[Pillai et~al.(2014)]{pillai2014crash}
+Pillai, Thanumalayan Sankaranarayana, Vijay Chidambaram, Ramnatthan Alagappan, Samer Al-Kiswany, Andrea C. Arpaci-Dusseau, and Remzi H. Arpaci-Dusseau. 2014. ``All File Systems Are Not Created Equal: On the Complexity of Crafting Crash-Consistent Applications.'' In \emph{Proceedings of the USENIX Symposium on Operating Systems Design and Implementation (OSDI)}.
 
-\bibitem{opcua-pubsub}
-IEC 62541-14.
-\newblock {OPC} Unified Architecture, Part 14: {PubSub}.
+\bibitem[Radosevich and Halloran(2025)]{radosevich2025mcp}
+Radosevich, B., and J. Halloran. 2025. ``MCP Safety Audit: LLMs with the Model Context Protocol Allow Major Security Exploits.'' arXiv:2504.03767.
 
-\bibitem{omg-dds-security}
-Object Management Group.
-\newblock {DDS} Security, version 1.1, 2018.
-\newblock \url{https://www.omg.org/spec/DDS-SECURITY/1.1}.
-
-\bibitem{kaul2012aoi}
-S.~Kaul, R.~Yates, and M.~Gruteser.
-\newblock Real-time status: How often should one update?
-\newblock In {\em Proc.\ IEEE INFOCOM}, pages 2731--2735, 2012.
-
-\bibitem{mqtt5}
-OASIS.
-\newblock {MQTT} version 5.0. OASIS Standard, 2019.
-\newblock \url{https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html}.
-
-\bibitem{zenoh}
-Eclipse Foundation.
-\newblock Eclipse Zenoh.
-\newblock \url{https://zenoh.io/}.
-
-\bibitem{macenski2022ros2}
-S.~Macenski, T.~Foote, B.~Gerkey, C.~Lalancette, and W.~Woodall.
-\newblock Robot Operating System 2: Design, architecture, and uses in the wild.
-\newblock \emph{Science Robotics}, 7(66):eabm6074, 2022.
-
-\bibitem{omg-dds}
-Object Management Group.
-\newblock Data Distribution Service ({DDS}), version 1.4, 2015.
-\newblock \url{https://www.omg.org/spec/DDS/1.4}.
-
-\bibitem{maruyama2016ros2}
-Y.~Maruyama, S.~Kato, and T.~Azumi.
-\newblock Exploring the performance of {ROS2}.
-\newblock In \emph{Proc. International Conference on Embedded Software (EMSOFT)}, 2016.
-
-\bibitem{mayoral2022sros2}
-V.~Mayoral-Vilches, R.~White, G.~Caiazza, and M.~Arguedas.
-\newblock {SROS2}: Usable cyber security tools for {ROS}~2.
-\newblock In \emph{IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}, 2022.
-
-\bibitem{liang2023zenoh}
-W.-Y. Liang, Y.~Yuan, and H.-J. Lin.
-\newblock A performance study on the throughput and latency of {Zenoh}, {MQTT}, {Kafka}, and {DDS}.
-\newblock arXiv:2303.09419, 2023.
-
-\bibitem{pillai2014crash}
-T.~S. Pillai, V.~Chidambaram, R.~Alagappan, S.~Al-Kiswany, A.~C. Arpaci-Dusseau, and R.~H. Arpaci-Dusseau.
-\newblock All file systems are not created equal: On the complexity of crafting crash-consistent applications.
-\newblock In \emph{USENIX Symposium on Operating Systems Design and Implementation (OSDI)}, 2014.
-
-\bibitem{zheng2014torturing}
-M.~Zheng, J.~Tucek, D.~Huang, F.~Qin, M.~Lillibridge, E.~S. Yang, B.~W. Zhao, and S.~Singh.
-\newblock Torturing databases for fun and profit.
-\newblock In \emph{USENIX Symposium on Operating Systems Design and Implementation (OSDI)}, 2014.
-
-\bibitem{sqlite-sync}
-SQLite.
-\newblock Pragma statements: \texttt{synchronous}.
-\newblock \url{https://www.sqlite.org/pragma.html\#pragma_synchronous}.
-
-\bibitem{rfc9000}
-J.~Iyengar and M.~Thomson.
-\newblock {QUIC}: A {UDP}-based multiplexed and secure transport.
-\newblock RFC 9000, IETF, 2021.
-
-\bibitem{rfc9001}
-M.~Thomson and S.~Turner.
-\newblock Using {TLS} to secure {QUIC}.
-\newblock RFC 9001, IETF, 2021.
-
-\bibitem{rfc8446}
-E.~Rescorla.
-\newblock The Transport Layer Security ({TLS}) protocol version 1.3.
-\newblock RFC 8446, IETF, 2018.
-
-\bibitem{mckeeman1998differential}
-W.~M. McKeeman.
-\newblock Differential testing for software.
-\newblock \emph{Digital Technical Journal}, 10(1):100--107, 1998.
-
-\bibitem{libfuzzer}
-LLVM Project.
-\newblock {libFuzzer}: a library for coverage-guided fuzz testing.
-\newblock \url{https://llvm.org/docs/LibFuzzer.html}.
-
-\bibitem{atheris}
-Google.
-\newblock Atheris: a coverage-guided {Python} fuzzing engine.
-\newblock \url{https://github.com/google/atheris}.
-
-\bibitem{maciver2019hypothesis}
-D.~R. MacIver, Z.~Hatfield-Dodds, et~al.
-\newblock Hypothesis: A new approach to property-based testing.
-\newblock \emph{Journal of Open Source Software}, 4(43):1891, 2019.
-
-\bibitem{repo-impl}
-I.~Hilali.
-\newblock physical-protocols: experimental {MPCC}/{MSP}/{MRP} implementation.
-\newblock \url{https://github.com/IbrahimHilali/physical-protocols}, 2026.
-
-\bibitem{repo-research}
-I.~Hilali.
-\newblock model-sensor-protocol-research: design records and evaluation plans.
-\newblock \url{https://github.com/IbrahimHilali/model-sensor-protocol-research}, 2026.
+\bibitem[Zheng et~al.(2014)]{zheng2014torturing}
+Zheng, Mai, Joseph Tucek, Dachuan Huang, Feng Qin, Mark Lillibridge, Elizabeth S. Yang, Bill W. Zhao, and Shashank Singh. 2014. ``Torturing Databases for Fun and Profit.'' In \emph{Proceedings of the USENIX Symposium on Operating Systems Design and Implementation (OSDI)}.
 
 \end{thebibliography}
+
 
 \end{document}
