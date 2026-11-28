@@ -1,0 +1,31 @@
+\section{Threats to validity and limitations}
+\label{sec:limits}
+
+\begin{itemize}
+  \item \textbf{One host, Python, loopback.} Every delivery measurement ran on one 4-vCPU virtual machine, over loopback, with Python clients. It measures the stacks as used from Python, not at their native best, and says nothing about ARM64, real networks or native clients. Loss was a uniform random drop with no added delay, because the kernel lacked \texttt{netem}.
+  \item \textbf{Sessions on one machine.} Phase~5's three sessions ran back to back on the same virtual machine. They show within-machine drift, not variation across machines or days, which may be larger.
+  \item \textbf{Few runs per cell.} Five runs per cell give stable medians but wide tail intervals, and the phase 1 to 4 decision rules used a conservative non-overlap test. Results near a margin should be read as ``not shown to differ''.
+  \item \textbf{By-construction validity results.} The fault model of phases 1 to 4 exercises only the sequence check, and invalid deliveries are defined by the same rule. Zero invalid deliveries with the checks is a correctness test, not a finding about the stacks.
+  \item \textbf{Authentication and durability are separate properties.} In phases 1 to 4 the receivers were unauthenticated and in memory. Their checks filter accidental duplication and reordering; they do not stop an attacker who can inject, and they do not survive a restart (Table~\ref{tab:faults}). Durable acceptance in this implementation is slow (Section~\ref{sec:durable}).
+  \item \textbf{Observations only.} The command profile (MRP) was not compared with ROS~2 actions or MCP tool calls. MCP took part only in phase~1, over stdio.
+  \item \textbf{Agent experiment.} Two models from one family and two prompts are not a test of agents in general (Section~\ref{sec:agent}).
+  \item \textbf{No hardware, no independent review.} The prototype's safety supervisor has been tested only against a simulated actuator, and its security review was internal and AI-assisted (Appendix~\ref{app:review}). Nothing in this paper supports a claim of safe operation.
+\end{itemize}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We asked whether per-stream sequence and freshness checks for sensor observations need a dedicated wire protocol or can ride on the middleware that agents and robots already use, and at what cost. One implementation of the checks, run unchanged over MQTT, Zenoh, ROS~2, MCP and a direct TCP path in five pre-registered phases, gives four answers within the limits of a single host and Python clients.
+
+First, the checks are portable. They removed every injected duplicate and reordering on every stack, as their definition requires, and ordinary message fields carried them as well as our custom frame. Which faults they stop depends on what surrounds them: without authentication a forged sequence number turns the check into a denial of service, and without durable state an old observation is accepted again after a restart. Second, their latency cost is small in absolute terms but not a stable property of a stack: the same configuration met and missed a 1.25$\times$ p99 limit in different sessions, and the cost could not be attributed to the check itself. Third, a dedicated delivery path showed no robust advantage; the transport's loss recovery and whether the agent polls or is pushed to mattered more. Fourth, ``acknowledged'' state is only as durable as the storage configuration: SQLite's default setting could undo it under simulated power loss, and the fix cost about 13\% of durable-write throughput.
+
+The exploratory agent task is consistent with a checked, sensor-time view removing replay and reordering errors that a 7B model makes on raw arrival order, and with keeping the stop decision in deterministic code, since the same model ignored stale data that a fixed rule caught. The open questions are the ones this setting cannot answer: behaviour on real networks and several machines, native clients, and agents from other model families.
+
+\section*{Availability}
+The prototype and the study are in two repositories~\cite{repo-impl,repo-research}. \textbf{At the time of writing both repositories are private and have no software licence}; they will be made public under an open licence, with a tagged release archived under a DOI, before this work is submitted for peer review. The study's plans, amendments, raw per-run results and analysis scripts are in \path{experiments/comparative-study/}. Plans were committed before their measured runs (Table~\ref{tab:phases}); results for phases 1 to 4 are at commits \texttt{ee6facd}, \texttt{d08fc24} and \texttt{75fb270}, and for phase~5 at \texttt{003fdc3}. The commits are on an unmerged branch, and their timestamps are recorded by the author's tooling and not independently attested.
+
+\section*{Conflicts of interest and funding}
+The author declares no conflicts of interest. This work received no external funding.
+
+\section*{Use of AI tools}
+AI coding assistants were used extensively for implementation, testing, running the experiments, the internal security review and drafting of this manuscript. The author designed the research direction, reviewed the work and takes full responsibility for the content.

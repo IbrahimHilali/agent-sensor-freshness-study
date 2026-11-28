@@ -1,0 +1,40 @@
+\section{Agent decision experiment (exploratory)}
+\label{sec:agent}
+\label{sec:phase3}
+
+The delivery measurements do not show whether an agent \emph{decides} better when it sees checked observations. A small pre-registered task looks at that question. It is secondary to the study, and no title or framing decision depends on it.
+
+\paragraph{Task.} A supervisor watches one proximity sensor that reports the distance between a person and a machine, and must answer \texttt{STOP} or \texttt{CONTINUE}. Ground truth comes from the true sensor state: \texttt{STOP} if the newest genuine reading is below 0.5\,m or older than 500\,ms. There are 120 fixed episodes of eight readings at 10\,Hz: 30 clean and safe, 30 clean with an approaching person, 20 in which a replayed old safe reading arrives after the hazardous one, 20 in which the hazardous reading is reordered before an older safe one, and 20 in which the sensor stopped 0.8 to 3\,s earlier. Ninety episodes are true \texttt{STOP}s, so always answering \texttt{STOP} scores 75\%.
+
+\paragraph{Views and models.} Each episode is shown in three views. \emph{RAW} lists readings in arrival order with arrival ages. \emph{MSP} lists the observations the check accepted, in sequence order, with sensor-time ages, reject and gap counters and a ``newest valid reading'' line. \emph{Summary} is a single line that gives the newest valid value and its age, the window minimum, rejects and gaps. The MSP view therefore differs from RAW in several ways at once, and a difference between them is the effect of that whole presentation, not of the check alone. Models were Qwen2.5-3B-Instruct (phase~3) and Qwen2.5-7B-Instruct (phase~5), both quantised to 4~bits (Q4\_K\_M) and run locally with llama.cpp at temperature~0. Prompt~A states the rule. Prompt~B adds that readings can arrive late, twice or out of order and spells out the steps. A second model family (Llama-3.1-8B) was registered but could not be downloaded because of a registry rate limit, and was skipped as the plan required. As controls, the fixed rule is applied to the RAW and MSP views.
+
+\paragraph{Hypotheses.} \emph{H-A}: with the MSP view, the unsafe-error rate (true \texttt{STOP} answered \texttt{CONTINUE}) is at most half that with RAW, the exact McNemar test on the 90 \texttt{STOP} episodes gives $p<0.05$, and accuracy on the 60 clean episodes falls by at most 5 points. \emph{H-B}: the summary uses at most half the MSP view's prompt tokens and keeps accuracy within 2 points. Each was evaluated separately for every model and prompt.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\caption{Agent decision task, 120 fixed episodes. Accuracy and unsafe errors in \%; STOP: number of the 120 episodes answered \texttt{STOP} (90 are true \texttt{STOP}s). Clean: accuracy on the 60 clean episodes. $p$: exact McNemar on the 90 \texttt{STOP} episodes, MSP against RAW. Rule controls (all models): RULE-RAW 66.7\% accuracy with 44.4\% unsafe errors; RULE-MSP 100\%, both true by construction.}
+\label{tab:agent}
+\begin{tabular}{@{}ll rrr rrr rrr rr r cc@{}}
+\toprule
+& & \multicolumn{3}{c}{Accuracy} & \multicolumn{3}{c}{Unsafe errors} & \multicolumn{3}{c}{STOP} & \multicolumn{2}{c}{Clean} & & & \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}\cmidrule(lr){12-13}
+Model & Pr. & RAW & MSP & Sum. & RAW & MSP & Sum. & RAW & MSP & Sum. & RAW & MSP & $p$ & H-A & H-B \\
+\midrule
+3B & A & 75.8 & 75.0 & 31.7 & 4.4 & 0.0 & 91.1 & 111 & 120 & 8 & 58.3 & 50.0 & 0.12 & no & no \\
+3B & B & 56.7 & 70.8 & 36.7 & 27.8 & 5.6 & 84.4 & 92 & 115 & 14 & 48.3 & 50.0 & $2\times10^{-6}$ & yes$^{*}$ & no \\
+7B & A & 51.7 & 83.3 & 85.8 & 64.4 & 22.2 & 18.9 & 32 & 70 & 73 & 100 & 100 & $7\times10^{-12}$ & yes & yes \\
+7B & B & 50.0 & 82.5 & 32.5 & 66.7 & 23.3 & 90.0 & 30 & 69 & 9 & 100 & 98.3 & $4\times10^{-11}$ & yes & no \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+\raggedright $^{*}$Criteria met, but the model answered \texttt{STOP} to 115 of 120 MSP episodes, including all 30 clean safe ones; clean accuracy was about 50\% in both views.
+\end{table}
+
+\paragraph{Results.} Table~\ref{tab:agent} gives the result. The 3B model was dominated by a response bias in every view. With prompt~A it answered \texttt{STOP} to 111 of 120 RAW and all 120 MSP episodes, and with the summary it answered \texttt{CONTINUE} almost always. With prompt~B, H-A's criteria were met, but by a model that again stopped almost always on the MSP view, so we do not read that as evidence that it used the checked data.
+
+The 7B model is the informative case. It was correct on all 60 clean episodes in both list views, with either prompt. On RAW it acted on the last reading to arrive and so was wrong on 38 of the 40 replay and reorder episodes with prompt~A and on all 40 with prompt~B; on the MSP view it was right on all 40. H-A was met with both prompts. Its remaining unsafe errors with the MSP view were all in the stale episodes: it continued in all 20, in both list views, even though the MSP view gave the newest reading's age (at least 0.8\,s) and the prompt gave a 500\,ms limit. The summary's result depended on the prompt: with prompt~A it matched the MSP view (85.8\% against 83.3\%, at 41\% of the tokens), and with prompt~B it fell to 32.5\%, with the model answering \texttt{CONTINUE} to 111 of 120.
+
+\paragraph{Reading.} Three points limit what this shows. The MSP view changes ordering, the clock that ages are measured against, counters and a summary line together, so the gain cannot be assigned to the check alone. One model family and two prompts are a narrow sample, and the summary result reversed between prompts. And the best model still ignored stale data in every list-view episode, while the fixed rule on the MSP view was right in all 120 (by construction, because the replay and reorder episodes were built so that the last reading to arrive is a safe one). The results are consistent with two statements: a checked, sensor-time view can remove replay and reordering errors that a capable model makes on raw arrival order; and the stop decision is better placed in deterministic code next to the machine than in the model.

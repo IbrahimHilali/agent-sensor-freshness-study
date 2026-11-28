@@ -1,0 +1,22 @@
+\begin{tabular}{@{}l l r c r r@{}}
+\toprule
+Measurement & Unit & Median & 95\% CI & Range & CV (\%) \\
+\midrule
+Rust frame encode, 1 KiB & ns & 33.3 & [32.9, 33.5] & 31.9--34.4 & 1.9 \\
+Rust frame decode, 1 KiB & ns & 28.3 & [27.6, 31.5] & 26.6--33.9 & 8.1 \\
+Python frame decode, 1 KiB & ns & 726 & [722, 734] & 718--970 & 10.3 \\
+Ledger status read, Rust & \textmu s & 13.4 & [11.8, 17.4] & 11.0--17.8 & 19.6 \\
+Durable ledger submit, Rust & \textmu s & 1{,}290 & [1{,}224, 1{,}365] & 1{,}182--1{,}412 & 5.9 \\
+Durable ledger submit, Python & \textmu s & 1{,}293 & [1{,}210, 1{,}357] & 1{,}024--1{,}395 & 8.9 \\
+QUIC handshake p50 & \textmu s & 2{,}382 & [2{,}137, 2{,}461] & 2{,}092--2{,}590 & 7.3 \\
+QUIC submit RTT p50 & \textmu s & 2{,}046 & [1{,}978, 2{,}085] & 1{,}881--2{,}214 & 4.5 \\
+QUIC submit RTT p99 & \textmu s & 4{,}320 & [3{,}820, 4{,}542] & 3{,}401--4{,}724 & 10.4 \\
+QUIC status RTT p50 & \textmu s & 366 & [349, 380] & 336--390 & 5.0 \\
+QUIC status RTT p99 & \textmu s & 730 & [704, 786] & 667--931 & 10.3 \\
+mTLS status RTT p50, Python & \textmu s & 213 & [196, 240] & 177--263 & 13.0 \\
+mTLS status RTT p99, Python & \textmu s & 461 & [423, 507] & 333--668 & 18.7 \\
+QUIC observations, batched, memory & obs/s & 11{,}686 & [11{,}628, 11{,}752] & 11{,}528--11{,}778 & 0.7 \\
+QUIC observations, batched, durable & obs/s & 719 & [697, 737] & 661--764 & 4.2 \\
+Python mTLS obs.\ via ROS~2 bridge, durable & obs/s & 184 & [174, 197] & 164--203 & 6.7 \\
+\bottomrule
+\end{tabular}
