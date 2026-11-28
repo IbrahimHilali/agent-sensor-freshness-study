@@ -23,4 +23,11 @@
 **Implementation source:** https://github.com/IbrahimHilali/physical-protocols
 
 ## Research integrity
-No comparative measurements or secure hardware operation have been validated. Do not claim superiority over ROS 2/DDS, Zenoh, MQTT or MCP without fair reproducible benchmarks. No license has been selected.
+No comparative measurements or secure hardware operation have been validated. Do not claim superiority over ROS 2/DDS, Zenoh, MQTT or MCP without fair reproducible benchmarks.
+
+## License
+
+- **Code** (harnesses, analysis and figure scripts, prototype sketches): [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+- **Paper, documentation, specifications and data** (`paper/`, `docs/`, `spec/`, and the raw and analysed results under `experiments/`): [Creative Commons Attribution 4.0 International (CC BY 4.0)](LICENSE-CC-BY-4.0).
+
+Copyright (c) 2026 Ibrahim Hilali.
