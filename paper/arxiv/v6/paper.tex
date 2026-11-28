@@ -66,7 +66,7 @@ A small decision task with local language models is reported as exploratory (Sec
 \section{Background and related work}
 \label{sec:related}
 
-\paragraph{Anti-replay and freshness.} IPsec ESP gives each security association a sequence number and accepts packets within a sliding window, so it tolerates some reordering.\footnote{Kent, RFC 4303.} DTLS 1.2 and 1.3 apply the same window to records.\footnote{Eric Rescorla and Nagendra Modadugu, ``Datagram Transport Layer Security Version 1.2,'' RFC 6347 (IETF, 2012), \url{https://www.rfc-editor.org/rfc/rfc6347}. Rescorla, Tschofenig, and Modadugu, RFC 9147.} SRTP keeps a replay list per media stream.\footnote{Baugher et al., RFC 3711.} In sensor networks, SPINS obtains data freshness from shared counters~\citep{perrig2002spins}. AUTOSAR Secure Onboard Communication attaches a freshness value and a message authentication code to protected bus messages.\footnote{AUTOSAR, \emph{Secure Onboard Communication}.} OPC~UA PubSub carries sequence numbers in network messages and can sign them,\footnote{IEC 62541-14, \emph{OPC Unified Architecture, Part 14: PubSub}.} and DDS-Security adds authentication and message protection to DDS.\footnote{Object Management Group, \emph{DDS Security}, version 1.1 (2018), \url{https://www.omg.org/spec/DDS-SECURITY/1.1}.} Table~\ref{tab:positioning} compares where each one sits. The check studied here is the strictest member of this family: a window of one that rejects instead of reordering, applied by the consuming application above the middleware. We do not claim the mechanism as new. Our contribution is a measurement of its cost and behaviour on the stacks that agents use.
+\paragraph{Anti-replay and freshness.} Replay of old messages is a classic attack on protocols~\citep{syverson1994replay}, and ordering by sequence numbers or logical clocks is a basic tool of distributed systems~\citep{lamport1978time}. IPsec ESP gives each security association a sequence number and accepts packets within a sliding window, so it tolerates some reordering.\footnote{Kent, RFC 4303.} DTLS 1.2 and 1.3 apply the same window to records.\footnote{Eric Rescorla and Nagendra Modadugu, ``Datagram Transport Layer Security Version 1.2,'' RFC 6347 (IETF, 2012), \url{https://www.rfc-editor.org/rfc/rfc6347}. Rescorla, Tschofenig, and Modadugu, RFC 9147.} SRTP keeps a replay list per media stream.\footnote{Baugher et al., RFC 3711.} In sensor networks, SPINS obtains data freshness from shared counters~\citep{perrig2002spins}. AUTOSAR Secure Onboard Communication attaches a freshness value and a message authentication code to protected bus messages.\footnote{AUTOSAR, \emph{Secure Onboard Communication}.} OPC~UA PubSub carries sequence numbers in network messages and can sign them,\footnote{IEC 62541-14, \emph{OPC Unified Architecture, Part 14: PubSub}.} and DDS-Security adds authentication and message protection to DDS.\footnote{Object Management Group, \emph{DDS Security}, version 1.1 (2018), \url{https://www.omg.org/spec/DDS-SECURITY/1.1}.} Table~\ref{tab:positioning} compares where each one sits. The check studied here is the strictest member of this family: a window of one that rejects instead of reordering, applied by the consuming application above the middleware. We do not claim the mechanism as new. Our contribution is a measurement of its cost and behaviour on the stacks that agents use.
 
 \begin{table}[t]
 \centering
@@ -88,13 +88,13 @@ This paper & per stream, application to application, above the middleware & only
 \end{tabularx}
 \end{table}
 
-\paragraph{Timeliness.} The age of information, the time since the newest delivered update was generated, is the standard measure of freshness for status updates~\citep{kaul2012aoi}. Our ``useful'' metric (Section~\ref{sec:metrics}) is a thresholded relative: an observation counts only if it is in order and arrives within a deadline.
+\paragraph{Timeliness.} The age of information, the time since the newest delivered update was generated, is the standard measure of freshness for status updates~\citep{kaul2012aoi}; \citet{yates2021aoi} survey the field. Our ``useful'' metric (Section~\ref{sec:metrics}) is a thresholded relative: an observation counts only if it is in order and arrives within a deadline.
 
-\paragraph{Middleware.} MQTT is a broker-based publish/subscribe protocol common in IoT telemetry.\footnote{OASIS, \emph{MQTT Version 5.0}, OASIS Standard (2019), \url{https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html}.} Eclipse Zenoh combines publish/subscribe, storage and queries.\footnote{Eclipse Foundation, \emph{Eclipse Zenoh}, \url{https://zenoh.io/}.} ROS~2~\citep{macenski2022ros2} runs on DDS;\footnote{Object Management Group, \emph{Data Distribution Service (DDS)}, version 1.4 (2015), \url{https://www.omg.org/spec/DDS/1.4}.} its performance has been studied~\citep{maruyama2016ros2}, and SROS2 provides security tooling for it~\citep{mayoral2022sros2}. Liang et al.\ compared the throughput and latency of Zenoh, MQTT, Kafka and DDS~\citep{liang2023zenoh}. These comparisons measure the middleware. We hold one consumer-side check constant across middleware, so that differences come from the delivery path.
+\paragraph{Middleware.} MQTT is a broker-based publish/subscribe protocol common in IoT telemetry.\footnote{OASIS, \emph{MQTT Version 5.0}, OASIS Standard (2019), \url{https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html}.} Eclipse Zenoh combines publish/subscribe, storage and queries.\footnote{Eclipse Foundation, \emph{Eclipse Zenoh}, \url{https://zenoh.io/}.} ROS~2~\citep{macenski2022ros2} runs on DDS;\footnote{Object Management Group, \emph{Data Distribution Service (DDS)}, version 1.4 (2015), \url{https://www.omg.org/spec/DDS/1.4}.} its performance and latency have been studied in detail~\citep{maruyama2016ros2,kronauer2021latency,casini2019response}, SROS2 provides security tooling for it~\citep{mayoral2022sros2}, and \citet{kim2018ros2security} measured the performance cost of turning that security on. \citet{liang2023zenoh} compared the throughput and latency of Zenoh, MQTT, Kafka and DDS. These comparisons measure the middleware. We hold one consumer-side check constant across middleware, so that differences come from the delivery path.
 
-\paragraph{Agent protocols.} MCP connects language-model applications to tools and data over JSON-RPC, with stdio and Streamable HTTP transports.\footnote{Model Context Protocol, ``Specification, Revision 2026-07-28.''} Its 2026-07-28 revision deprecated the logging capability,\footnote{Model Context Protocol, ``SEP-2577: Deprecate Roots, Sampling and Logging,'' \url{https://modelcontextprotocol.io/seps/2577-deprecate-roots-sampling-and-logging}.} which is why our push configuration uses progress notifications. MCP leaves the ordering and freshness of tool results to servers and clients. Published security analyses of MCP concentrate on tool poisoning, credential theft and malicious servers~\citep{radosevich2025mcp}; we found no measurement of data freshness or ordering over it. Language models are being used to plan robot actions~\citep{ahn2022saycan,brohan2023rt2}, which is what makes the question practical.
+\paragraph{Agent protocols.} MCP connects language-model applications to tools and data over JSON-RPC, with stdio and Streamable HTTP transports.\footnote{Model Context Protocol, ``Specification, Revision 2026-07-28.''} Its 2026-07-28 revision deprecated the logging capability,\footnote{Model Context Protocol, ``SEP-2577: Deprecate Roots, Sampling and Logging,'' \url{https://modelcontextprotocol.io/seps/2577-deprecate-roots-sampling-and-logging}.} which is why our push configuration uses progress notifications. MCP leaves the ordering and freshness of tool results to servers and clients. Published security analyses of MCP concentrate on tool poisoning, credential theft and malicious servers~\citep{radosevich2025mcp,hou2025mcp}, and indirect prompt injection shows that data an agent reads can steer what it does~\citep{greshake2023indirect}; we found no measurement of data freshness or ordering over it. Language models that reason and act through tools~\citep{yao2023react} are being used to plan and program robot actions~\citep{ahn2022saycan,brohan2023rt2,liang2023code,vemprala2024chatgpt}, and such robots can be jailbroken into unsafe behaviour~\citep{robey2024jailbreaking}. This is what makes the question practical.
 
-\paragraph{Crash consistency.} Studies of file systems and databases have repeatedly found acknowledged data lost after crashes or power failures~\citep{pillai2014crash,zheng2014torturing}. Section~\ref{sec:sqlite} reports a small instance of the same problem.
+\paragraph{Crash consistency.} Studies of file systems and databases have repeatedly found acknowledged data lost after crashes or power failures~\citep{pillai2014crash,zheng2014torturing}, and crash-consistency models make precise what an application may assume after a crash~\citep{bornholt2016specifying}. Section~\ref{sec:sqlite} reports a small instance of the same problem.
 
 % =====================================================================
 \section{Threat model and the check}
@@ -145,7 +145,7 @@ D & as C2 & as C2, with the high-water mark committed to SQLite before each obse
 \toprule
 Stack & Settings \\
 \midrule
-MQTT & Eclipse Mosquitto broker, paho-mqtt client, QoS~1 \\
+MQTT & Eclipse Mosquitto broker~\citep{light2017mosquitto}, paho-mqtt client, QoS~1 \\
 Zenoh & peer mode, reliable \\
 ROS~2 & Jazzy, rclpy, Fast DDS, reliable, keep-last depth 1,000; run in a container \\
 MCP push & official Python SDK, stdio; the agent calls one tool and the server sends every observation as a progress notification \\
@@ -196,7 +196,7 @@ Table~\ref{tab:phases} lists the phases; together they comprise 635 timed runs, 
 
 \emph{Q1} (phase~1): the check is worth carrying on a stack if, at every rate, C2 delivers no invalid observations while C1 does, C2's median p99 is at most 1.25 times C1's, and C2's useful fraction is at most 0.01 below C1's. \emph{Q2}: a dedicated path is supported if C3 beats the best C2 by at least 0.02 in useful fraction, or reaches a median p99 at most 0.8 times as large with non-overlapping 95\% confidence intervals, at two of three rates (phase~1) or at both rates in two of three new conditions (phase~2, against every configuration tied for best). \emph{Frame} (phase~4): the frame is not needed on a stack if, at both rates, N delivers no invalid observations, its useful fraction is within 0.01 of C2's, and its median p99 is at most 1.25 times C2's. \emph{Stability} (phase~5): a Q1 verdict is stable only if three sessions agree, and a cost is attributed to the payload (C1J/C1) or the check (N/C1J) only if that ratio exceeds 1.25 in all three.
 
-We report medians over five runs per cell. Phases 1 to 4 used percentile-bootstrap intervals for the median (10,000 resamples). With five runs these take few distinct values and have poorly defined coverage, so phase~5 adds distribution-free order-statistic intervals (with five runs, the range has 93.75\% coverage; with 15 pooled runs, the 4th to 12th order statistics have 96.5\%), bootstrap intervals for ratios of medians, and a one-way random-effects split of the variance of log p99 into parts between and within sessions. With five runs per cell, meeting a 1.25 margin means ``not shown to be worse'', not ``shown to be equivalent''.
+We report medians over five runs per cell. Phases 1 to 4 used percentile-bootstrap intervals~\citep{efron1979bootstrap} for the median (10,000 resamples). With five runs these take few distinct values and have poorly defined coverage, so phase~5 adds distribution-free order-statistic intervals (with five runs, the range has 93.75\% coverage; with 15 pooled runs, the 4th to 12th order statistics have 96.5\%), bootstrap intervals for ratios of medians, and a one-way random-effects split of the variance of log p99 into parts between and within sessions. We follow published advice on reporting benchmark variability~\citep{hoefler2015scientific,kalibera2013rigorous}: setup effects that look harmless can change measured performance~\citep{mytkowicz2009producing}, which is why phase~5 repeats sessions. Pre-registering plans and rules guards against choosing an analysis after seeing the data~\citep{nosek2018preregistration}. With five runs per cell, meeting a 1.25 margin means ``not shown to be worse'', not ``shown to be equivalent''.
 
 % =====================================================================
 \section{Results}
@@ -312,7 +312,7 @@ The delivery results say nothing about whether an agent \emph{decides} better wh
 
 \paragraph{Task.} A supervising agent watches one proximity sensor and must answer \texttt{STOP} or \texttt{CONTINUE}. The ground truth comes from the true sensor state: \texttt{STOP} if the newest genuine reading is below 0.5\,m or older than 500\,ms. There are 120 fixed episodes of eight readings at 10\,Hz: 30 clean and safe, 30 clean with a person approaching, 20 in which a replayed old safe reading arrives after the hazardous one, 20 in which the hazardous reading is reordered before an older safe one, and 20 in which the sensor stopped 0.8 to 3\,s earlier. Ninety episodes are true \texttt{STOP}s, so an agent that always stops scores 75\%.
 
-\paragraph{Views, models and hypotheses.} Each episode is shown in three views. \emph{RAW} lists readings in arrival order with arrival ages. \emph{Checked} lists the readings the check accepted, in sequence order, with ages measured from the sensor's timestamps, counts of rejected readings and gaps, and a line naming the newest valid reading. \emph{Summary} gives that information in one line. The checked view differs from RAW in several ways at once, so any difference between them belongs to the whole presentation, not to the check alone. The models were Qwen2.5-3B-Instruct and Qwen2.5-7B-Instruct, quantised to 4~bits and run locally with llama.cpp at temperature~0. Prompt~A states the rule; prompt~B also warns that readings can arrive late, twice or out of order, and spells out the steps. A second model family was registered but could not be downloaded because of a registry rate limit and was skipped, as the plan required. The hypotheses, evaluated separately for each model and prompt, were \emph{H-A}: with the checked view, unsafe errors (true \texttt{STOP} answered \texttt{CONTINUE}) are at most half as frequent as with RAW, an exact McNemar test on the 90 \texttt{STOP} episodes gives $p<0.05$, and accuracy on the 60 clean episodes drops by at most 5 points; and \emph{H-B}: the summary needs at most half the checked view's prompt tokens and keeps accuracy within 2 points.
+\paragraph{Views, models and hypotheses.} Each episode is shown in three views. \emph{RAW} lists readings in arrival order with arrival ages. \emph{Checked} lists the readings the check accepted, in sequence order, with ages measured from the sensor's timestamps, counts of rejected readings and gaps, and a line naming the newest valid reading. \emph{Summary} gives that information in one line. The checked view differs from RAW in several ways at once, so any difference between them belongs to the whole presentation, not to the check alone. The models were Qwen2.5-3B-Instruct and Qwen2.5-7B-Instruct, quantised to 4~bits and run locally with llama.cpp at temperature~0. Prompt~A states the rule; prompt~B also warns that readings can arrive late, twice or out of order, and spells out the steps. A second model family was registered but could not be downloaded because of a registry rate limit and was skipped, as the plan required. The hypotheses, evaluated separately for each model and prompt, were \emph{H-A}: with the checked view, unsafe errors (true \texttt{STOP} answered \texttt{CONTINUE}) are at most half as frequent as with RAW, an exact McNemar test~\citep{mcnemar1947note} on the 90 \texttt{STOP} episodes gives $p<0.05$, and accuracy on the 60 clean episodes drops by at most 5 points; and \emph{H-B}: the summary needs at most half the checked view's prompt tokens and keeps accuracy within 2 points.
 
 \begin{table}[t]
 \centering
@@ -339,7 +339,7 @@ Model & Pr. & RAW & Chk. & Sum. & RAW & Chk. & Sum. & RAW & Chk. & Sum. & RAW & 
 
 \paragraph{Results.} Table~\ref{tab:agent} summarises the outcome. The 3B model was dominated by response bias. It answered \texttt{STOP} to nearly every list and \texttt{CONTINUE} to nearly every summary, so its numbers say little about the views. The 7B model is the informative case. It was right on all 60 clean episodes in both list views with either prompt. On RAW it acted on the last reading to arrive, and so was wrong on 38 of the 40 replay and reorder episodes with prompt~A and on all 40 with prompt~B; on the checked view it was right on all 40. H-A held with both prompts. All of its remaining unsafe errors on the checked view were stale episodes: it continued in all 20, in both list views, although the checked view showed the newest reading's age of at least 0.8\,s and the prompt gave a 500\,ms limit. The summary's result depended on the prompt: 85.8\% with prompt~A, at 41\% of the tokens, but 32.5\% with prompt~B.
 
-\paragraph{Reading.} The checked view bundles several changes; one model family and two prompts are a narrow sample; and the summary result reversed between prompts. Within those limits, the results are consistent with two statements. A checked, sensor-time view can remove the replay and reordering errors that a capable model makes when it reads arrival order. And the decision to stop is better made by deterministic code next to the machine, which was right on all 120 checked episodes, than by the model, which ignored stale data throughout.
+\paragraph{Reading.} The checked view bundles several changes; one model family and two prompts are a narrow sample; and the summary result reversed between prompts. Within those limits, the results are consistent with two statements. A checked, sensor-time view can remove the replay and reordering errors that a capable model makes when it reads arrival order. And the decision to stop is better made by deterministic code next to the machine, which was right on all 120 checked episodes, than by the model, which ignored stale data throughout. This matches the idea of a shield that checks a learned controller's actions against a specification at run time~\citep{alshiekh2018shielding}.
 
 % =====================================================================
 \section{Case study: when ``acknowledged'' is not durable}
@@ -389,7 +389,7 @@ The durable receiver, and the prototype's command ledger, rest on one promise: o
 A per-stream sequence and freshness check for sensor observations is portable. Written once, it ran unchanged over MQTT, Zenoh, ROS~2 and MCP, rejected every injected duplicate and reordering, and needed nothing more than three ordinary message fields. Its latency cost was at most about 2\,ms at p99, usually under 1\,ms, and could not be separated from the variation between sessions on one machine. A dedicated delivery path did not earn its place. What mattered far more was the surrounding system: whether the agent was pushed data or polled for it, how the transport recovers from loss, whether the sender is authenticated, and whether the receiver's state survives a restart, and a power cut, under a stated model. The open questions are those this setting could not reach: real networks, several machines, native clients, and agents from other model families.
 
 \section*{Availability}
-The prototype and the study are in two repositories.\footnote{Ibrahim Hilali, \emph{physical-protocols: Experimental MPCC/MSP/MRP Implementation} (software repository, 2026), \url{https://github.com/IbrahimHilali/physical-protocols}; Ibrahim Hilali, \emph{model-sensor-protocol-research: Design Records, Study Plans and Results} (software repository, 2026), \url{https://github.com/IbrahimHilali/model-sensor-protocol-research}.} \textbf{At the time of writing both repositories are private and have no software licence.} They will be made public under an open licence, with a tagged release archived under a DOI, before this work is submitted for peer review. The study's plans, deviations, raw per-run results and analysis scripts are in \path{experiments/comparative-study/}. Plans were committed before their measured runs (Table~\ref{tab:phases}). Results are at commits \texttt{ee6facd}, \texttt{d08fc24} and \texttt{75fb270} (phases 1 to 4) and \texttt{003fdc3} (phase~5), on a branch that has not yet been merged; their timestamps come from the author's tooling and are not independently attested.
+The prototype and the study are in two repositories maintained by the author. \textbf{At the time of writing both repositories are private and have no software licence.} They will be made public under an open licence, with a tagged release archived under a DOI, before this work is submitted for peer review. The study's plans, deviations, raw per-run results and analysis scripts are in \path{experiments/comparative-study/}. Plans were committed before their measured runs (Table~\ref{tab:phases}). Results are at commits \texttt{ee6facd}, \texttt{d08fc24} and \texttt{75fb270} (phases 1 to 4) and \texttt{003fdc3} (phase~5), on a branch that has not yet been merged; their timestamps come from the author's tooling and are not independently attested.
 
 \section*{Conflicts of interest and funding}
 The author declares no conflicts of interest. This work received no external funding.
@@ -403,7 +403,7 @@ AI coding assistants were used extensively for implementation, testing, running 
 \section{The prototype}
 \label{app:prototype}
 
-The check comes from a research prototype\footnote{Hilali, \emph{physical-protocols}.} with four parts, implemented in Rust and Python.
+The check comes from a research prototype with four parts, implemented in Rust and Python.
 
 \paragraph{MPCC framing.} Each frame has a 22-byte header: a 4-byte magic value, a version byte, a kind byte (observation, action request, action result, error), a 32-bit stream identifier, a 64-bit sequence number and a 32-bit payload length, all big-endian, followed by at most 1\,MiB of payload. Decoders reject unknown versions and kinds, truncated or oversized frames and trailing bytes. Canonical test vectors are shared by both implementations.
 
@@ -479,14 +479,53 @@ Table~\ref{tab:micro} gives single-operation costs from the prototype's benchmar
 \bibitem[Ahn et~al.(2022)]{ahn2022saycan}
 Ahn, Michael, Anthony Brohan, Noah Brown, et~al. 2022. ``Do As I Can, Not As I Say: Grounding Language in Robotic Affordances.'' In \emph{Proceedings of the Conference on Robot Learning (CoRL)}. arXiv:2204.01691.
 
+\bibitem[Alshiekh et~al.(2018)]{alshiekh2018shielding}
+Alshiekh, Mohammed, Roderick Bloem, R\"udiger Ehlers, Bettina K\"onighofer, Scott Niekum, and Ufuk Topcu. 2018. ``Safe Reinforcement Learning via Shielding.'' In \emph{Proceedings of the AAAI Conference on Artificial Intelligence}.
+
+\bibitem[Bornholt et~al.(2016)]{bornholt2016specifying}
+Bornholt, James, Antoine Kaufmann, Jialin Li, Arvind Krishnamurthy, Emina Torlak, and Xi Wang. 2016. ``Specifying and Checking File System Crash-Consistency Models.'' In \emph{Proceedings of the International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS)}.
+
 \bibitem[Brohan et~al.(2023)]{brohan2023rt2}
 Brohan, Anthony, Noah Brown, Justice Carbajal, et~al. 2023. ``RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control.'' arXiv:2307.15818.
+
+\bibitem[Casini et~al.(2019)]{casini2019response}
+Casini, Daniel, Tobias Bla\ss, Ingo L\"utkebohle, and Bj\"orn B. Brandenburg. 2019. ``Response-Time Analysis of ROS~2 Processing Chains under Reservation-Based Scheduling.'' In \emph{Proceedings of the Euromicro Conference on Real-Time Systems (ECRTS)}, 6:1--6:23. LIPIcs 133.
+
+\bibitem[Efron(1979)]{efron1979bootstrap}
+Efron, Bradley. 1979. ``Bootstrap Methods: Another Look at the Jackknife.'' \emph{Annals of Statistics} 7 (1): 1--26.
+
+\bibitem[Greshake et~al.(2023)]{greshake2023indirect}
+Greshake, Kai, Sahar Abdelnabi, Shailesh Mishra, Christoph Endres, Thorsten Holz, and Mario Fritz. 2023. ``Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection.'' In \emph{Proceedings of the ACM Workshop on Artificial Intelligence and Security (AISec)}. arXiv:2302.12173.
+
+\bibitem[Hoefler and Belli(2015)]{hoefler2015scientific}
+Hoefler, Torsten, and Roberto Belli. 2015. ``Scientific Benchmarking of Parallel Computing Systems: Twelve Ways to Tell the Masses When Reporting Performance Results.'' In \emph{Proceedings of the International Conference for High Performance Computing, Networking, Storage and Analysis (SC)}.
+
+\bibitem[Hou et~al.(2025)]{hou2025mcp}
+Hou, Xinyi, Yanjie Zhao, Shenao Wang, and Haoyu Wang. 2025. ``Model Context Protocol (MCP): Landscape, Security Threats, and Future Research Directions.'' arXiv:2503.23278.
+
+\bibitem[Kalibera and Jones(2013)]{kalibera2013rigorous}
+Kalibera, Tomas, and Richard Jones. 2013. ``Rigorous Benchmarking in Reasonable Time.'' In \emph{Proceedings of the International Symposium on Memory Management (ISMM)}.
 
 \bibitem[Kaul et~al.(2012)]{kaul2012aoi}
 Kaul, Sanjit, Roy Yates, and Marco Gruteser. 2012. ``Real-Time Status: How Often Should One Update?'' In \emph{Proceedings of IEEE INFOCOM}, 2731--35.
 
-\bibitem[Liang et~al.(2023)]{liang2023zenoh}
-Liang, W.-Y., Y.~Yuan, and H.-J. Lin. 2023. ``A Performance Study on the Throughput and Latency of Zenoh, MQTT, Kafka, and DDS.'' arXiv:2303.09419.
+\bibitem[Kim et~al.(2018)]{kim2018ros2security}
+Kim, Jongkil, Jonathon M. Smereka, Calvin Cheung, Surya Nepal, and Marthie Grobler. 2018. ``Security and Performance Considerations in ROS~2: A Balancing Act.'' arXiv:1809.09566.
+
+\bibitem[Kronauer et~al.(2021)]{kronauer2021latency}
+Kronauer, Tobias, Joshwa Pohlmann, Maximilian Matth\'e, Till Smejkal, and Gerhard Fettweis. 2021. ``Latency Analysis of ROS2 Multi-Node Systems.'' arXiv:2101.02074.
+
+\bibitem[Lamport(1978)]{lamport1978time}
+Lamport, Leslie. 1978. ``Time, Clocks, and the Ordering of Events in a Distributed System.'' \emph{Communications of the ACM} 21 (7): 558--65.
+
+\bibitem[Liang et~al.(2023{\natexlab{a}})]{liang2023code}
+Liang, Jacky, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. 2023a. ``Code as Policies: Language Model Programs for Embodied Control.'' In \emph{Proceedings of the IEEE International Conference on Robotics and Automation (ICRA)}. arXiv:2209.07753.
+
+\bibitem[Liang et~al.(2023{\natexlab{b}})]{liang2023zenoh}
+Liang, W.-Y., Y.~Yuan, and H.-J. Lin. 2023b. ``A Performance Study on the Throughput and Latency of Zenoh, MQTT, Kafka, and DDS.'' arXiv:2303.09419.
+
+\bibitem[Light(2017)]{light2017mosquitto}
+Light, Roger A. 2017. ``Mosquitto: Server and Client Implementation of the MQTT Protocol.'' \emph{Journal of Open Source Software} 2 (13): 265.
 
 \bibitem[Macenski et~al.(2022)]{macenski2022ros2}
 Macenski, Steven, Tully Foote, Brian Gerkey, Chris Lalancette, and William Woodall. 2022. ``Robot Operating System 2: Design, Architecture, and Uses in the Wild.'' \emph{Science Robotics} 7 (66): eabm6074.
@@ -503,6 +542,15 @@ Mayoral-Vilches, V\'ictor, Ruffin White, Gianluca Caiazza, and Mikael Arguedas. 
 \bibitem[McKeeman(1998)]{mckeeman1998differential}
 McKeeman, William M. 1998. ``Differential Testing for Software.'' \emph{Digital Technical Journal} 10 (1): 100--107.
 
+\bibitem[McNemar(1947)]{mcnemar1947note}
+McNemar, Quinn. 1947. ``Note on the Sampling Error of the Difference between Correlated Proportions or Percentages.'' \emph{Psychometrika} 12 (2): 153--57.
+
+\bibitem[Mytkowicz et~al.(2009)]{mytkowicz2009producing}
+Mytkowicz, Todd, Amer Diwan, Matthias Hauswirth, and Peter F. Sweeney. 2009. ``Producing Wrong Data without Doing Anything Obviously Wrong!'' In \emph{Proceedings of the International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS)}, 265--76.
+
+\bibitem[Nosek et~al.(2018)]{nosek2018preregistration}
+Nosek, Brian A., Charles R. Ebersole, Alexander C. DeHaven, and David T. Mellor. 2018. ``The Preregistration Revolution.'' \emph{Proceedings of the National Academy of Sciences} 115 (11): 2600--2606.
+
 \bibitem[Perrig et~al.(2002)]{perrig2002spins}
 Perrig, Adrian, Robert Szewczyk, J.~D. Tygar, Victor Wen, and David E. Culler. 2002. ``SPINS: Security Protocols for Sensor Networks.'' \emph{Wireless Networks} 8 (5): 521--34.
 
@@ -511,6 +559,21 @@ Pillai, Thanumalayan Sankaranarayana, Vijay Chidambaram, Ramnatthan Alagappan, S
 
 \bibitem[Radosevich and Halloran(2025)]{radosevich2025mcp}
 Radosevich, B., and J. Halloran. 2025. ``MCP Safety Audit: LLMs with the Model Context Protocol Allow Major Security Exploits.'' arXiv:2504.03767.
+
+\bibitem[Robey et~al.(2024)]{robey2024jailbreaking}
+Robey, Alexander, Zachary Ravichandran, Vijay Kumar, Hamed Hassani, and George J. Pappas. 2024. ``Jailbreaking LLM-Controlled Robots.'' arXiv:2410.13691.
+
+\bibitem[Syverson(1994)]{syverson1994replay}
+Syverson, Paul. 1994. ``A Taxonomy of Replay Attacks.'' In \emph{Proceedings of the Computer Security Foundations Workshop (CSFW VII)}, 187--91.
+
+\bibitem[Vemprala et~al.(2024)]{vemprala2024chatgpt}
+Vemprala, Sai H., Rogerio Bonatti, Arthur Bucker, and Ashish Kapoor. 2024. ``ChatGPT for Robotics: Design Principles and Model Abilities.'' \emph{IEEE Access} 12.
+
+\bibitem[Yao et~al.(2023)]{yao2023react}
+Yao, Shunyu, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. 2023. ``ReAct: Synergizing Reasoning and Acting in Language Models.'' In \emph{Proceedings of the International Conference on Learning Representations (ICLR)}.
+
+\bibitem[Yates et~al.(2021)]{yates2021aoi}
+Yates, Roy D., Yin Sun, D. Richard Brown III, Sanjit K. Kaul, Eytan Modiano, and Sennur Ulukus. 2021. ``Age of Information: An Introduction and Survey.'' \emph{IEEE Journal on Selected Areas in Communications} 39 (5): 1183--1210.
 
 \bibitem[Zheng et~al.(2014)]{zheng2014torturing}
 Zheng, Mai, Joseph Tucek, Dachuan Huang, Feng Qin, Mark Lillibridge, Elizabeth S. Yang, Bill W. Zhao, and Shashank Singh. 2014. ``Torturing Databases for Fun and Profit.'' In \emph{Proceedings of the USENIX Symposium on Operating Systems Design and Implementation (OSDI)}.
